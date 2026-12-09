@@ -233,8 +233,16 @@
       const frameDt = Number.isFinite(dt) ? bridge.clamp(dt, 1 / 240, 0.1) : 1 / 60;
       const factor = 1 - Math.exp(-(30 / bridge.clamp(config.smooth, 1, 20)) * frameDt);
 
-      player.yaw += bridge.wrapAngle(targetYaw - player.yaw) * factor;
-      player.pitch = bridge.clamp(player.pitch + (targetPitch - player.pitch) * factor, -1.5, 1.5);
+      const nextYaw = player.yaw + bridge.wrapAngle(targetYaw - player.yaw) * factor;
+      const nextPitch = bridge.clamp(player.pitch + (targetPitch - player.pitch) * factor, -1.5, 1.5);
+      const writer = window.__riseWriteAngles;
+
+      if (typeof writer === 'function') {
+        writer(player, nextYaw, nextPitch);
+      } else {
+        player.yaw = nextYaw;
+        player.pitch = nextPitch;
+      }
 
       input.mx = 0;
       input.my = 0;

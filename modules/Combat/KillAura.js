@@ -183,6 +183,7 @@
     let clientMoveFixState = null;
     let aimTickWrapper = null;
     let inLookInput = false;
+    let inAimWrite = false;
     let lookHookInstalled = false;
     const FREEZE_EPS = 0.14;
     let fireHooksInstalled = false;
@@ -616,11 +617,24 @@
     }
 
     function freezeRotation(value, aim) {
-      if (inLookInput || !enabled || !config.moveFix || !renderAim) {
+      if (inLookInput || inAimWrite || !enabled || !config.moveFix || !renderAim) {
         return false;
       }
 
       return wrapGap(value, aim) <= FREEZE_EPS;
+    }
+
+    function writePlayerAngles(player, yaw, pitch) {
+      const previous = inAimWrite;
+
+      inAimWrite = true;
+
+      try {
+        player.yaw = yaw;
+        player.pitch = pitch;
+      } finally {
+        inAimWrite = previous;
+      }
     }
 
     function installLookHook() {
@@ -643,6 +657,10 @@
       };
 
       lookHookInstalled = true;
+    }
+
+    function exposeAimWrite() {
+      window.__riseWriteAngles = writePlayerAngles;
     }
 
     function aimReady(game) {
@@ -1006,16 +1024,14 @@
         const bodyYaw = this.player.bodyYaw;
         const prevBodyYaw = this.player.prevBodyYaw;
 
-        this.player.yaw = renderAim.yaw;
-        this.player.pitch = renderAim.pitch;
+        writePlayerAngles(this.player, renderAim.yaw, renderAim.pitch);
         this.player.bodyYaw = renderAim.yaw;
         this.player.prevBodyYaw = renderAim.yaw;
 
         try {
           return originalDrawMob.call(this, entity, ...args);
         } finally {
-          this.player.yaw = yaw;
-          this.player.pitch = pitch;
+          writePlayerAngles(this.player, yaw, pitch);
           this.player.bodyYaw = bodyYaw;
           this.player.prevBodyYaw = prevBodyYaw;
         }
@@ -1179,12 +1195,14 @@
       installTriggerHook(window.game);
       installFireHooks(window.XZ);
       installLookHook();
+      exposeAimWrite();
       installAimTick();
       setAuraMouseHeld(true);
     });
 
     setInterval(() => {
       installLookHook();
+      exposeAimWrite();
       installAimTick();
     }, 500);
   }

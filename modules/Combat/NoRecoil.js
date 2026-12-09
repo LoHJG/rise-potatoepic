@@ -2,6 +2,18 @@
 (() => {
   'use strict';
 
+  function writeAngles(player, yaw, pitch) {
+    const writer = window.__riseWriteAngles;
+
+    if (typeof writer === 'function') {
+      writer(player, yaw, pitch);
+      return;
+    }
+
+    player.yaw = yaw;
+    player.pitch = pitch;
+  }
+
   if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith('/toy/potatoepic/')) {
     bootGame();
     return;
@@ -144,8 +156,7 @@
           const yaw = player.yaw;
           const result = originalStep.call(this, dt, player);
 
-          player.pitch = pitch;
-          player.yaw = yaw;
+          writeAngles(player, yaw, pitch);
           this.rp = 0;
           this.rvp = 0;
           this.ry = 0;
@@ -285,8 +296,7 @@
             const result = original.apply(context, args);
 
             if (player) {
-              player.yaw = yaw;
-              player.pitch = pitch;
+              writeAngles(player, yaw, pitch);
             }
 
             return result;
