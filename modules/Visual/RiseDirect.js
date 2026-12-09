@@ -45,6 +45,7 @@
     if (cat === 'Movement') return 'MOVEMENT';
     if (cat === 'Player') return 'PLAYER';
     if (cat === 'Visual') return 'RENDER';
+    if (cat === 'Ghost') return 'GHOST';
     return 'EXPLOIT';
   }
 

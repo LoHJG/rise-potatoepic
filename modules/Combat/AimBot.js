@@ -83,7 +83,7 @@
   register({
     name: 'AimBot',
     desc: 'Assists you in aiming',
-    cat: "Combat",
+    cat: "Ghost",
     nm: { l: 'aimbot', ls: 'aim bot', n: 'AimBot', ns: 'Aim Bot' },
     disp: '',
     settings: [

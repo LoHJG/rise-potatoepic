@@ -26,7 +26,7 @@ function rgb2hsv(r,g,b){
   if(d){ if(mx===r) h=((g-b)/d+(g<b?6:0)); else if(mx===g) h=(b-r)/d+2; else h=(r-g)/d+4; }
   return [h/6, mx?d/mx:0, mx];
 }
-const CATS=["Combat","Movement","Player","Visual","Misc"];
+const CATS=["Combat","Movement","Player","Visual","Ghost","Misc"];
 const RAW_MODULES=[];
 const GAME_IDS=["potatoepic"];
 function activeGame(){
