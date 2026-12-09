@@ -181,7 +181,10 @@
     let actualPlayerYaw = 0;
     let moveFixState = null;
     let clientMoveFixState = null;
-    let netTickInstalled = false;
+    let aimTickWrapper = null;
+    let inLookInput = false;
+    let lookHookInstalled = false;
+    const FREEZE_EPS = 0.14;
     let fireHooksInstalled = false;
     let auraMouseForced = false;
     let auraMouseSaved = false;
@@ -499,7 +502,14 @@
     }
 
     function installProps(player) {
-      if (propsPlayer === player || !player || Object.getOwnPropertyDescriptor(player, 'yaw')?.get) {
+      if (!player) {
+        return;
+      }
+
+      const currentYaw = Object.getOwnPropertyDescriptor(player, 'yaw')?.get;
+      const currentPitch = Object.getOwnPropertyDescriptor(player, 'pitch')?.get;
+
+      if (propsPlayer === player && currentYaw?.__riseAim && currentPitch?.__riseAim) {
         return;
       }
 
@@ -514,15 +524,30 @@
       let actualPitch = Number(player.pitch) || 0;
       actualPlayerYaw = actualYaw;
 
+      const getYaw = function riseAimYaw() {
+        return aimYaw === null ? actualYaw : aimYaw;
+      };
+
+      const getPitch = function riseAimPitch() {
+        return aimPitch === null ? actualPitch : aimPitch;
+      };
+
+      Object.defineProperty(getYaw, '__riseAim', { value: true });
+      Object.defineProperty(getPitch, '__riseAim', { value: true });
+
       try {
         Object.defineProperty(player, 'yaw', {
           configurable: true,
           enumerable: yawDescriptor?.enumerable ?? true,
-          get() {
-            return aimYaw === null ? actualYaw : aimYaw;
-          },
+          get: getYaw,
           set(value) {
-            actualYaw = Number(value) || 0;
+            const next = Number(value) || 0;
+
+            if (renderAim && freezeRotation(next, renderAim.yaw)) {
+              return;
+            }
+
+            actualYaw = next;
             actualPlayerYaw = actualYaw;
           }
         });
@@ -530,11 +555,15 @@
         Object.defineProperty(player, 'pitch', {
           configurable: true,
           enumerable: pitchDescriptor?.enumerable ?? true,
-          get() {
-            return aimPitch === null ? actualPitch : aimPitch;
-          },
+          get: getPitch,
           set(value) {
-            actualPitch = Number(value) || 0;
+            const next = Number(value) || 0;
+
+            if (renderAim && freezeRotation(next, renderAim.pitch)) {
+              return;
+            }
+
+            actualPitch = next;
           }
         });
 
@@ -572,65 +601,113 @@
       });
     }
 
-    function installNetTickHook() {
-      if (netTickInstalled) {
+    function wrapGap(a, b) {
+      let delta = (a - b) % (Math.PI * 2);
+
+      if (delta > Math.PI) {
+        delta -= Math.PI * 2;
+      }
+
+      if (delta < -Math.PI) {
+        delta += Math.PI * 2;
+      }
+
+      return Math.abs(delta);
+    }
+
+    function freezeRotation(value, aim) {
+      if (inLookInput || !enabled || !config.moveFix || !renderAim) {
+        return false;
+      }
+
+      return wrapGap(value, aim) <= FREEZE_EPS;
+    }
+
+    function installLookHook() {
+      const sens = window.Sens;
+
+      if (lookHookInstalled || !sens || typeof sens.turn !== 'function') {
         return;
       }
 
-      const z = window.XZE;
+      const original = sens.turn;
 
-      if (!z?.Net || typeof z.Net.tick !== 'function') {
-        return;
-      }
-
-      const original = z.Net.tick;
-
-      z.Net.tick = function auraNetTick(...args) {
-        const game = args[0];
-
-        if (
-          !enabled ||
-          !target ||
-          !renderAim ||
-          !game?.player ||
-          game.player !== window.game?.player
-        ) {
-          return original.apply(this, args);
-        }
-
-        installProps(game.player);
-        installMoveFixHook(game);
-
-        const oldYaw = aimYaw;
-        const oldPitch = aimPitch;
-        const oldMoveFix = moveFixState;
-        const fromYaw = propsPlayer === game.player
-          ? actualPlayerYaw
-          : Number(game.player.yaw) || 0;
-        moveFixState = config.moveFix
-          ? { fromYaw, toYaw: renderAim.yaw }
-          : null;
-        aimYaw = renderAim.yaw;
-        aimPitch = renderAim.pitch;
+      sens.turn = function riseSensTurn(...args) {
+        inLookInput = true;
 
         try {
           return original.apply(this, args);
         } finally {
-          aimYaw = oldYaw;
-          aimPitch = oldPitch;
-          moveFixState = oldMoveFix;
+          inLookInput = false;
         }
       };
 
+      lookHookInstalled = true;
+    }
+
+    function aimReady(game) {
+      return Boolean(
+        enabled &&
+        target &&
+        renderAim &&
+        game?.player &&
+        game.player === window.game?.player
+      );
+    }
+
+    function withAim(game, run) {
+      installProps(game.player);
+      installMoveFixHook(game);
+
+      const oldYaw = aimYaw;
+      const oldPitch = aimPitch;
+      const oldMoveFix = moveFixState;
+      const fromYaw = propsPlayer === game.player
+        ? actualPlayerYaw
+        : Number(game.player.yaw) || 0;
+
+      moveFixState = config.moveFix
+        ? { fromYaw, toYaw: renderAim.yaw }
+        : null;
+      aimYaw = renderAim.yaw;
+      aimPitch = renderAim.pitch;
+
       try {
-        Object.defineProperty(z.Net.tick, '__riseAuraNetTick', { value: true });
+        return run();
+      } finally {
+        aimYaw = oldYaw;
+        aimPitch = oldPitch;
+        moveFixState = oldMoveFix;
+      }
+    }
+
+    function installAimTick() {
+      const game = window.game;
+      const proto = game && Object.getPrototypeOf(game);
+
+      if (!proto || typeof proto.tick !== 'function' || proto.tick === aimTickWrapper) {
+        return;
+      }
+
+      const original = proto.tick;
+
+      aimTickWrapper = function riseAimTick(...args) {
+        const inner = window.game;
+
+        if (!aimReady(inner)) {
+          return original.apply(this, args);
+        }
+
+        return withAim(inner, () => original.apply(this, args));
+      };
+
+      try {
+        Object.defineProperty(aimTickWrapper, '__riseAimTick', { value: true });
+        proto.tick = aimTickWrapper;
       } catch {
 
       }
-
-      netTickInstalled = true;
     }
-
     function installTriggerHook(game) {
       if (triggerHookInstalled || !game || typeof game.handleInteraction !== 'function') {
         return;
@@ -1101,10 +1178,14 @@
       installClientMoveFix(window.game?.player);
       installTriggerHook(window.game);
       installFireHooks(window.XZ);
-      installNetTickHook();
+      installLookHook();
+      installAimTick();
       setAuraMouseHeld(true);
     });
 
-    setInterval(installNetTickHook, 500);
+    setInterval(() => {
+      installLookHook();
+      installAimTick();
+    }, 500);
   }
 })();
