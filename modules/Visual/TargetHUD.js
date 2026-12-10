@@ -382,7 +382,7 @@ register({
   nm: { l: 'targethud', ls: 'target hud', n: 'TargetHUD', ns: 'Target HUD' },
   disp: 'Style',
   settings: [
-    { t: 'e', n: 'Style', d: 'The style of the target HUD', v: 0, vals: ['Rise'] },
+    { t: 'e', n: 'Style', d: 'The style of the target HUD', v: 0, vals: ['Solstice'] },
     { t: 'n', n: 'X Offset', d: 'The X offset of the target HUD', v: 100, min: -400, max: 400, step: 1 },
     { t: 'n', n: 'Y Offset', d: 'The Y offset of the target HUD', v: 100, min: -400, max: 400, step: 1 },
     { t: 'n', n: 'Font Size', d: 'The size of the font', v: 20, min: 1, max: 40, step: 1 },
