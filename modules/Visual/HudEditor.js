@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const ELEMENTS = ['Keystrokes'];
+  const ELEMENTS = ['Keystrokes', 'FPSCounter', 'BPSCounter'];
 
   if (RISE_GAME === 'potatoepic') {
     ELEMENTS.push('TargetHUD');
@@ -37,6 +37,14 @@
 
     if (ELEMENTS.includes('TargetHUD') && !HUD_ELEMENTS.TargetHUD) {
       hudElement('TargetHUD', 380, 463, 240, 74);
+    }
+
+    if (!HUD_ELEMENTS.FPSCounter) {
+      hudElement('FPSCounter', 200, 200, 60, 21);
+    }
+
+    if (!HUD_ELEMENTS.BPSCounter) {
+      hudElement('BPSCounter', 200, 226, 70, 21);
     }
   }
 
@@ -140,6 +148,20 @@
     if (!S.down[0] && wasDragging) {
       hudSave();
       wasDragging = false;
+    }
+
+    const rects = window.__riseBridge?.getHudRects ? window.__riseBridge.getHudRects() : null;
+
+    if (rects) {
+      for (const name of ['FPSCounter', 'BPSCounter']) {
+        const rect = rects[name];
+        const element = HUD_ELEMENTS[name];
+
+        if (rect && element) {
+          element.w = Math.max(20, rect.w);
+          element.h = Math.max(10, rect.h);
+        }
+      }
     }
 
     for (const name of ELEMENTS) {

@@ -71,6 +71,25 @@ const BLANK = (() => {
 let frostRects = null;
 let frostRadius = 0;
 let XYZ = null;
+const HUD_RECTS = {};
+let hudLayoutAt = 0;
+let hudLayoutData = {};
+
+function readHudLayout() {
+  const now = performance.now();
+
+  if (now - hudLayoutAt < 300) return hudLayoutData;
+
+  hudLayoutAt = now;
+
+  try {
+    hudLayoutData = JSON.parse(localStorage.getItem("rise.hud.layout") || "{}") || {};
+  } catch {
+    hudLayoutData = {};
+  }
+
+  return hudLayoutData;
+}
 let SEED = null;
 let SCREEN = false;
 let SCREEN_AT = 0;
@@ -91,9 +110,9 @@ function inGameScreen() {
   return performance.now() - SCREEN_AT < 400;
 }
 
-function collectFrost(x, y, w, h, radius) {
+function collectFrost(x, y, w, h, radius, corner) {
   if (!frostRects) frostRects = [];
-  frostRects.push({ x, y, w, h });
+  frostRects.push({ x, y, w, h, r: Math.max(0, Number(corner) || 0), b: Math.max(0, Number(radius) || 0) });
   frostRadius = radius;
 }
 
@@ -124,8 +143,75 @@ const Y = (v) => PY + v * S;
 const L = (v) => v * S;
 
 const R = (x, y, w, h, c, r = 0, f = 0) => D.AddRectFilled(new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), c, L(r), f);
+const RS = (x, y, w, h, c, r = 0, th = 1) => D.AddRect(new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), c, L(r), Math.max(1, L(th)), 0);
 const IMG = (t, x, y, w, h, c = 0xffffffff) => D.AddImage(t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), c);
 const HRC = new Map();
+const RRC = new Map();
+
+function haloRingTex(w, h, sig, rad, thick) {
+  const m = Math.max(2, Math.ceil(sig * 3));
+  const ww = Math.max(2, Math.round(w));
+  const hh = Math.max(2, Math.round(h));
+  const t = Math.max(1, Math.round(thick));
+  const key = ww + "|" + hh + "|" + Math.round(sig) + "|" + Math.round(rad) + "|" + t;
+  const hit = RRC.get(key);
+  if (hit) return hit;
+  const cv = document.createElement("canvas");
+  cv.width = ww + 2 * m;
+  cv.height = hh + 2 * m;
+  const cx = cv.getContext("2d");
+  cx.filter = "blur(" + Math.max(1, Math.round(sig)) + "px)";
+  cx.strokeStyle = "#fff";
+  cx.lineWidth = t;
+  const rr = Math.max(0, Math.min(Math.round(rad), hh / 2));
+  const x0 = m, y0 = m, x1 = m + ww, y1 = m + hh;
+  cx.beginPath();
+  cx.moveTo(x0 + rr, y0);
+  cx.lineTo(x1 - rr, y0);
+  cx.arcTo(x1, y0, x1, y0 + rr, rr);
+  cx.lineTo(x1, y1 - rr);
+  cx.arcTo(x1, y1, x1 - rr, y1, rr);
+  cx.lineTo(x0 + rr, y1);
+  cx.arcTo(x0, y1, x0, y1 - rr, rr);
+  cx.lineTo(x0, y0 + rr);
+  cx.arcTo(x0, y0, x0 + rr, y0, rr);
+  cx.closePath();
+  cx.stroke();
+  cx.filter = "none";
+  cx.globalCompositeOperation = "destination-out";
+  const ir = Math.max(0, Math.min(Math.round(rad), hh / 2));
+  cx.beginPath();
+  cx.moveTo(m + ir, m);
+  cx.lineTo(m + ww - ir, m);
+  cx.arcTo(m + ww, m, m + ww, m + ir, ir);
+  cx.lineTo(m + ww, m + hh - ir);
+  cx.arcTo(m + ww, m + hh, m + ww - ir, m + hh, ir);
+  cx.lineTo(m + ir, m + hh);
+  cx.arcTo(m, m + hh, m, m + hh - ir, ir);
+  cx.lineTo(m, m + ir);
+  cx.arcTo(m, m, m + ir, m, ir);
+  cx.closePath();
+  cx.fill();
+  cx.globalCompositeOperation = "source-over";
+  const glt = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glt);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  const e = { t: ImGuiImplWeb.RegisterTexture(glt), m, cv };
+  if (RRC.size > 24) RRC.clear();
+  RRC.set(key, e);
+  return e;
+}
+
+function RR(x, y, w, h, sig, rad, thick, color) {
+  const wc = L(w), hc = L(h);
+  if (wc <= 0 || hc <= 0) return;
+  const e = haloRingTex(wc, hc, sig, L(rad), thick);
+  D.AddImage(e.t, new ImVec2(X(x) - e.m, Y(y) - e.m), new ImVec2(X(x) + wc + e.m, Y(y) + hc + e.m), new ImVec2(0, 0), new ImVec2(1, 1), color);
+}
 function haloRectTex(w, h, sig, rad) {
   const m = Math.max(2, Math.ceil(sig * 3));
   const ww = Math.max(1, Math.round(w)), hh = Math.max(1, Math.round(h));
@@ -1522,16 +1608,23 @@ window.addEventListener("keydown", (e) => {
 
 let hudS = 0, hudPX = 0, hudPY = 0;
 const hud = createInterface({
+  hudData: () => window.__RISE_HUD__ || null,
+  hudLayout: () => readHudLayout(),
+  hudRects: HUD_RECTS,
   st, MODS, getRow, fonts: FT,
   R, TD, tw, IMG, TEX, C,
   halo: (t, x, y, size, c, f, r) => TDH(t, x, y, size, c, f, r),
   haloR: (x, y, w, h, sig, rad, c) => TDR(x, y, w, h, sig, rad, c),
   listHalo: (rects, sig) => listHalo(rects, sig),
-  frost: (x, y, w, h, r) => collectFrost(x, y, w, h, r),
+  frost: (x, y, w, h, r, c) => collectFrost(x, y, w, h, r, c),
   xyz: () => XYZ,
   seed: () => SEED,
   inGame: () => inGameScreen(),
   blurBg: () => BLANK,
+  rs: (x, y, w, h, c, r, th) => RS(x, y, w, h, c, r, th),
+  ringR: (x, y, w, h, sig, rad, th, c) => RR(x, y, w, h, sig, rad, th, c),
+  clip: (x, y, w, h) => CLIP(x, y, w, h),
+  unclip: () => UNCLIP(),
   IMGPX, cw: () => (RECT ? RECT.x + RECT.w : canvas.width / dpr), ch: () => (RECT ? RECT.y + RECT.h : canvas.height / dpr),
   theme: () => THEMES[ti].c,
   hid: (r, o) => vhid(r, o),
@@ -1661,6 +1754,9 @@ window.__riseBridge = {
   },
   getState() {
     return snapshot();
+  },
+  getHudRects() {
+    return HUD_RECTS;
   }
 };
 

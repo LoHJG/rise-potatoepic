@@ -192,7 +192,22 @@ export function createInterface(H) {
     H.TD(t, x, y, size, col(c), f);
   }
 
-  function frost(x, y, w, h) {
+  function frostPage(x, y, w, h, corner) {
+    const cw = H.cw ? H.cw() : 0;
+    const ch = H.ch ? H.ch() : 0;
+    const x1 = Math.max(0, x);
+    const y1 = Math.max(0, y);
+    const x2 = Math.min(cw || x + w, x + w);
+    const y2 = Math.min(ch || y + h, y + h);
+
+    if (x2 <= x1 || y2 <= y1) {
+      return;
+    }
+
+    H.frost(x1, y1, x2 - x1, y2 - y1, lay.blurR * (lay.S || 1), Math.max(0, Number(corner) || 0));
+  }
+
+  function frost(x, y, w, h, corner) {
     const s = lay.S, cw = H.cw(), ch = H.ch();
     const ox = H.ox ? H.ox() : 0, oy = H.oy ? H.oy() : 0;
     let x1 = Math.max(ox, ox + x * s), y1 = Math.max(oy, oy + y * s);
@@ -202,7 +217,7 @@ export function createInterface(H) {
     
     
     if (H.frost) {
-      H.frost(x1, y1, x2 - x1, y2 - y1, lay.blurR * s);
+      H.frost(x1, y1, x2 - x1, y2 - y1, lay.blurR * s, Math.max(0, (Number(corner) || 0) * s));
       return;
     }
 
@@ -381,6 +396,312 @@ export function createInterface(H) {
     }
   }
 
+  const HD = () => (H.hudData ? H.hudData() : null) || { fps: 0, bps: 0, nametags: [] };
+  const HL = () => (H.hudLayout ? H.hudLayout() : null) || {};
+  const HR = H.hudRects || {};
+  const TAG_SMOOTH = new Map();
+  let tagLastAt = 0;
+
+  function smoothTags(list) {
+    const now = performance.now();
+    const dt = tagLastAt ? Math.min(0.1, (now - tagLastAt) / 1000) : 1 / 60;
+    const a = 1 - Math.exp(-dt * 28);
+
+    tagLastAt = now;
+
+    const out = [];
+
+    for (const t of list) {
+      let s = TAG_SMOOTH.get(t.key || t.name);
+
+      if (!s) {
+        s = { x: t.x, y: t.y, w: t.w, h: t.h, at: now };
+        TAG_SMOOTH.set(t.key || t.name, s);
+      }
+
+      s.x += (t.x - s.x) * a;
+      s.y += (t.y - s.y) * a;
+      s.w += (t.w - s.w) * a;
+      s.h += (t.h - s.h) * a;
+      s.at = now;
+
+      out.push({ name: t.name, hp: t.hp, mate: t.mate, boost: t.boost, x: s.x, y: s.y, w: s.w, h: s.h });
+    }
+
+    for (const [key, value] of TAG_SMOOTH) {
+      if (now - value.at > 1000) TAG_SMOOTH.delete(key);
+    }
+
+    return out;
+  }
+  const SURFACE = () => C(0, 0, 0, lay.bgA / 255);
+  const HUDK = 2;
+  const ROUND = 4 * HUDK;
+  const LH = (size) => 0.605 * size;
+
+  function modOn(name) {
+    const m = MODS.find((x) => x.n === name);
+    return Boolean(m && m._on);
+  }
+
+  function modVal(name, field, fallback) {
+    const m = MODS.find((x) => x.n === name);
+    if (!m) return fallback;
+
+    const r = getRow(m);
+
+    for (const o of r.vals) {
+      if (o.v.n === field && !H.hid(r, o)) {
+        return o.on === undefined ? fallback : o.on;
+      }
+    }
+
+    return fallback;
+  }
+
+
+  function modRaw(name, field, fallback) {
+    const m = MODS.find((x) => x.n === name);
+
+    if (!m) {
+      return fallback;
+    }
+
+    const r = getRow(m);
+
+    for (const o of r.vals) {
+      if (o.v.n === field) {
+        return o.on === undefined ? fallback : o.on;
+      }
+    }
+
+    return fallback;
+  }
+
+  function counter(name, module, title, value) {
+    const pos = HL()[name] || (name === 'BPSCounter' ? { x: 200, y: 246 } : { x: 200, y: 200 });
+    const x = Number(pos.x) || 0;
+    const y = Number(pos.y) || 0;
+    const size = 20 * HUDK;
+    const label = modVal(module, 'Title', 0) ? title + ' ' : '';
+    const tw = H.tw(label, size, FT.B);
+    const w = tw + H.tw(value, size, FT.P) + 6 * HUDK;
+    const h = 21 * HUDK;
+    const ty = y + h / 2.05 - LH(size) / 4;
+
+
+    frostPage(x, y, w, h, ROUND);
+    H.R(x, y, w, h, SURFACE(), ROUND);
+    if (label) H.TD(label, x + 3 * HUDK, ty, size, col(themeC()[0]), FT.B);
+    H.TD(value, x + 3 * HUDK + tw, ty, size, col([255, 255, 255]), FT.P);
+
+    if (lay.sh) {
+      const sig = Math.max(2, lay.bloomR || 8);
+      H.ringR(x + 0.5, y + 0.5, w - 1, h - 2, sig, ROUND + HUDK, Math.max(3, sig * 2), C(0, 0, 0, 55 / 255));
+    }
+    HR[name] = { x, y, w, h };
+  }
+
+  function tags() {
+    const data = HD();
+    const store = data.nametags;
+    const list = Array.isArray(store?.actors) ? store.actors : [];
+    const vp = Array.isArray(store?.vp) ? store.vp : null;
+    const mode = modVal('Name Tags', 'Mode', 'Modern');
+    const ox = H.ox ? H.ox() : 0;
+    const oy = H.oy ? H.oy() : 0;
+
+    if (!list.length || !vp || vp.length < 16) {
+      return;
+    }
+
+    const vw = Number(store.w) || 0;
+    const vh = Number(store.h) || 0;
+
+    if (vw <= 0 || vh <= 0) {
+      return;
+    }
+
+    const sampled = [];
+
+    const fPlayer = !!modRaw('Name Tags', 'Player', 1);
+    const fInvis = !!modRaw('Name Tags', 'Invisibles', 0);
+    const fAnimals = !!modRaw('Name Tags', 'Animals', 0);
+    const fMobs = !!modRaw('Name Tags', 'Mobs', 0);
+    const fTeam = !!modRaw('Name Tags', 'Player Teammates', 1);
+
+    for (const t of list) {
+      const box = Array.isArray(t.box) ? t.box : null;
+
+      if (!box || t.alive === false) {
+        continue;
+      }
+
+      if (t.invis === true && !fInvis) {
+        continue;
+      }
+
+      if (t.kind === 'player' && !fPlayer) {
+        continue;
+      }
+
+      if (t.kind === 'animal' && !fAnimals) {
+        continue;
+      }
+
+      if (t.kind === 'mob' && !fMobs) {
+        continue;
+      }
+
+      if (t.mate === true && !fTeam) {
+        continue;
+      }
+
+      let left = Infinity;
+      let top = Infinity;
+      let right = -Infinity;
+      let bottom = -Infinity;
+      let behind = false;
+
+      for (let index = 0; index < 8; index += 1) {
+        const px = box[index & 1 ? 3 : 0];
+        const py = box[index & 2 ? 4 : 1];
+        const pz = box[index & 4 ? 5 : 2];
+        const cw = vp[3] * px + vp[7] * py + vp[11] * pz + vp[15];
+
+        if (!(cw > 0.0001)) {
+          behind = true;
+          break;
+        }
+
+        const nx = (vp[0] * px + vp[4] * py + vp[8] * pz + vp[12]) / cw;
+        const ny = (vp[1] * px + vp[5] * py + vp[9] * pz + vp[13]) / cw;
+
+        if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+          behind = true;
+          break;
+        }
+
+        const sx = (nx * 0.5 + 0.5) * vw + ox;
+        const sy = (-ny * 0.5 + 0.5) * vh + oy;
+
+        if (sx < left) left = sx;
+        if (sx > right) right = sx;
+        if (sy < top) top = sy;
+        if (sy > bottom) bottom = sy;
+      }
+
+      if (behind || !Number.isFinite(left) || right - left < 1 || bottom - top < 2) {
+        continue;
+      }
+
+      sampled.push({
+        key: t.name,
+        name: t.name,
+        hp: t.hp,
+        mate: t.mate,
+        boost: Boolean(t.boost),
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top
+      });
+    }
+
+    const smooth = sampled;
+
+
+    if (mode === 'Modern') {
+      const showHealth = !!modVal('Name Tags', 'Show Health', 1);
+      const overlays = !!modVal('Name Tags', 'Overlays (Bloom/Blur)', 1);
+      const nameSize = 17 * HUDK;
+      const hpSize = 14 * HUDK;
+
+      for (const t of smooth) {
+        const cx = t.x + t.w / 2;
+        const top = t.y - 2 * HUDK;
+        const nw = H.tw(t.name, nameSize, FT.P);
+        const nh = LH(nameSize);
+        const hh = showHealth ? LH(hpSize) : 0;
+        const pad = 2 * HUDK;
+        const boxH = (nh - 2 * HUDK + hh) + 4 * HUDK;
+        const boxY = top - boxH + HUDK;
+
+        if (overlays) {
+          frostPage(cx - pad - nw / 2, boxY, nw + pad * 2, boxH, Math.max(1, ROUND));
+        }
+
+        H.R(cx - pad - nw / 2, boxY, nw + pad * 2, boxH, SURFACE(), Math.max(1, ROUND - HUDK));
+        H.TD(t.name, cx - nw / 2, boxY + 4 * HUDK, nameSize, col(themeC()[0]), FT.P);
+
+        if (overlays && lay.sh) {
+          const glow = t.boost ? C(255, 30, 30, 70 / 255) : C(0, 0, 0, 74 / 255);
+          const sig = Math.max(2, lay.bloomR || 8);
+          H.ringR(cx - pad - nw / 2 + 0.5, boxY + 0.5, nw + pad * 2 - 1, boxH - 1, sig, Math.max(1, ROUND), Math.max(3, sig * 2), glow);
+        }
+
+        if (showHealth) {
+          const hp = String(Math.round(Number(t.hp) || 0));
+          H.TD(hp, cx - H.tw(hp, hpSize, FT.P) / 2, top - 6 * HUDK, hpSize, col([255, 255, 255]), FT.P);
+        }
+      }
+
+      return;
+    }
+
+    const showTeam = !!modVal('Name Tags', 'Show Team Tag', 0);
+    const shortened = !!modVal('Name Tags', 'Shortened Tags', 0);
+    const classic = mode === 'Classic';
+
+    for (const t of smooth) {
+      let text = t.name;
+
+      if (classic) {
+        text = t.name + ' [' + Math.round(Number(t.hp) || 0) + ']';
+      }
+
+      if (showTeam && t.mate) {
+        text = (shortened ? '[TM] ' : '[TEAM] ') + text;
+      }
+
+      const cx = t.x + t.w / 2;
+      const size = 13 * HUDK;
+      const pad = 2 * HUDK;
+      const height = 8 * HUDK;
+      const tw = H.tw(text, size, FT.P);
+      const rx = cx - tw / 2 - pad;
+      const ry = t.y - height - pad - 3 * HUDK;
+
+      if (classic) {
+        H.R(rx, ry, tw + pad * 2, height + pad * 2, SURFACE(), 0);
+        H.TD(text, cx - tw / 2 + HUDK / 2, ry + 3 * HUDK, size, col([255, 255, 255]), FT.P);
+      } else {
+        const overlays = !!modVal('Name Tags', 'Overlays (Bloom/Blur)', 1);
+
+        if (overlays) {
+          frostPage(rx, ry, tw + pad * 2, height + pad * 2, 0);
+        }
+
+        H.R(rx, ry, tw + pad * 2, height + pad * 2, SURFACE(), 0);
+        H.TD(text, cx - tw / 2, ry + 3 * HUDK, size, col([255, 255, 255]), FT.P);
+
+        if (overlays && lay.sh) {
+          const sig = Math.max(2, lay.bloomR || 8);
+          H.ringR(rx, ry, tw + pad * 2, height + pad * 2, sig, 0, Math.max(3, sig * 2), C(0, 0, 0, 74 / 255));
+        }
+      }
+    }
+  }
+
+  function extras() {
+    H.set(1, 0, 0);
+
+    if (modOn('FPS Counter')) counter('FPSCounter', 'FPS Counter', 'FPS', String(Math.round(Number(HD().fps) || 0)));
+    if (modOn('BPS Counter')) counter('BPSCounter', 'BPS Counter', 'BPS', String(HD().bps || '0.00'));
+    if (modOn('Name Tags')) tags();
+
+    H.restore();
+  }
   function draw() {
     if (!IF || !IF._on) return;
     
@@ -391,6 +712,7 @@ export function createInterface(H) {
     else if (lay.mode === "Classic") classic();
     else creida();
     H.restore();
+    extras();
   }
 
   return { frame, draw };

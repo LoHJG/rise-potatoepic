@@ -685,7 +685,7 @@
     const list = Array.isArray(rects) ? rects : [];
     const blur = Math.max(0, Math.round(Number(radius) || 0));
     const sig = blur + '#' + list
-      .map((r) => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)].join(','))
+      .map((r) => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), Math.round(Number(r.r) || 0), Math.round(Number(r.b) || 0)].join(','))
       .join(';');
 
     if (sig === frostSig) return;
@@ -713,13 +713,17 @@
         continue;
       }
 
+      const cellBlur = Math.max(0, Math.round(Number(rect.b) || blur));
+
       cell.style.display = 'block';
+      cell.style.borderRadius = Math.max(0, Math.round(Number(rect.r) || 0)) + 'px';
       cell.style.left = Math.round(rect.x) + 'px';
       cell.style.top = Math.round(rect.y) + 'px';
       cell.style.width = Math.max(1, Math.round(rect.w)) + 'px';
       cell.style.height = Math.max(1, Math.round(rect.h)) + 'px';
-      cell.style.backdropFilter = filter;
-      cell.style.webkitBackdropFilter = filter;
+      const filterCss = cellBlur > 0 ? 'blur(' + cellBlur + 'px)' : 'none';
+      cell.style.backdropFilter = filterCss;
+      cell.style.webkitBackdropFilter = filterCss;
     }
   }
 

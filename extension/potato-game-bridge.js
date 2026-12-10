@@ -620,6 +620,146 @@
     }
   }
 
+  const nameTagPoint = { x: 0, y: 0, z: 0 };
+  const nameTagCorners = Array.from({ length: 8 }, () => [0, 0, 0]);
+
+  let nameTagConfig = { enabled: false, player: true, invisibles: false, animals: false, mobs: false, teammates: true };
+  let lastNameTagsAt = 0;
+
+  function nameTagBox(actor, camera, forward) {
+    const box = Array.isArray(actor.box) && actor.box.length >= 6 ? actor.box : null;
+    const height = Number(actor.e?.h) > 0.2 ? Number(actor.e.h) : 1.8;
+    const x = Number(actor.pos.x) || 0;
+    const y = Number(actor.pos.y) || 0;
+    const z = Number(actor.pos.z) || 0;
+    const minX = box ? box[0] : x - 0.35;
+    const minY = box ? box[1] : y + 0.01;
+    const minZ = box ? box[2] : z - 0.35;
+    const maxX = box ? box[3] : x + 0.35;
+    const maxY = box ? box[4] : y + height + 0.02;
+    const maxZ = box ? box[5] : z + 0.35;
+    const point = actor.pos.clone();
+    const width = Number(window.innerWidth) || 1;
+    const heightPx = Number(window.innerHeight) || 1;
+
+    nameTagCorners[0][0] = minX; nameTagCorners[0][1] = minY; nameTagCorners[0][2] = minZ;
+    nameTagCorners[1][0] = minX; nameTagCorners[1][1] = minY; nameTagCorners[1][2] = maxZ;
+    nameTagCorners[2][0] = minX; nameTagCorners[2][1] = maxY; nameTagCorners[2][2] = minZ;
+    nameTagCorners[3][0] = minX; nameTagCorners[3][1] = maxY; nameTagCorners[3][2] = maxZ;
+    nameTagCorners[4][0] = maxX; nameTagCorners[4][1] = minY; nameTagCorners[4][2] = minZ;
+    nameTagCorners[5][0] = maxX; nameTagCorners[5][1] = minY; nameTagCorners[5][2] = maxZ;
+    nameTagCorners[6][0] = maxX; nameTagCorners[6][1] = maxY; nameTagCorners[6][2] = minZ;
+    nameTagCorners[7][0] = maxX; nameTagCorners[7][1] = maxY; nameTagCorners[7][2] = maxZ;
+
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+
+    for (let index = 0; index < 8; index += 1) {
+      const corner = nameTagCorners[index];
+
+      point.set(corner[0], corner[1], corner[2]);
+
+      const dx = point.x - camera.position.x;
+      const dy = point.y - camera.position.y;
+      const dz = point.z - camera.position.z;
+
+      if (dx * forward.x + dy * forward.y + dz * forward.z <= 0.06) {
+        return null;
+      }
+
+      point.project(camera);
+
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+        return null;
+      }
+
+      const screenX = (point.x * 0.5 + 0.5) * width;
+      const screenY = (-point.y * 0.5 + 0.5) * heightPx;
+
+      if (screenX < left) left = screenX;
+      if (screenX > right) right = screenX;
+      if (screenY < top) top = screenY;
+      if (screenY > bottom) bottom = screenY;
+    }
+
+    if (!Number.isFinite(left) || !Number.isFinite(top) || right - left < 1 || bottom - top < 2) {
+      return null;
+    }
+
+    return { x: left, y: top, w: right - left, h: bottom - top };
+  }
+
+  function postNameTags(now) {
+    try {
+      if (window.parent === window || !nameTagConfig.enabled) {
+        return;
+      }
+
+      lastNameTagsAt = now;
+
+      const list = [];
+      const width = Number(window.innerWidth) || 0;
+      const height = Number(window.innerHeight) || 0;
+      const renderer = game?.renderer;
+      const vp = renderer && renderer.vp ? Array.from(renderer.vp) : null;
+
+      if (game?.state === 'play' && !(game.ui?.screen && game.ui.screen.riseBlank !== true)) {
+        const gh = getGH();
+        const camera = gh?.debug?.gfx?.camera;
+        const player = gh?.debug?.player;
+        const actors = gh?.debug?.match?.actors;
+
+        if (camera && player?.pos && Array.isArray(actors)) {
+          const forward = player.pos.clone();
+
+          camera.getWorldDirection(forward);
+
+          for (const actor of actors) {
+            if (!actor?.pos || actor === player) {
+              continue;
+            }
+
+            const type = String(actor.type || 'player');
+            const isPlayer = type === 'player' || actor._entity?.xzDummy === true;
+            const isAnimal = !isPlayer && /^(pig|cow|sheep|chicken|rabbit|horse|cat|wolf|fox|bee|turtle|frog|axolotl|panda|parrot|bat|squid|dolphin|cod|salmon|goat|camel)$/.test(type);
+
+            const bounds = Array.isArray(actor.box) && actor.box.length >= 6 ? actor.box : null;
+            const ax = Number(actor.pos.x) || 0;
+            const ay = Number(actor.pos.y) || 0;
+            const az = Number(actor.pos.z) || 0;
+            const ah = Number(actor.e?.h) > 0.2 ? Number(actor.e.h) : 1.8;
+
+            list.push({
+              name: String(actor.name || ''),
+              box: bounds
+                ? [bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]]
+                : [ax - 0.35, ay + 0.01, az - 0.35, ax + 0.35, ay + ah + 0.02, az + 0.35],
+              hp: Number(actor.health) || 0,
+              maxHp: Math.max(1, Number(actor.maxHealth) || 20),
+              alive: actor.alive !== false,
+              invis: actor._entity?.invisible === true,
+              kind: isPlayer ? 'player' : isAnimal ? 'animal' : 'mob',
+              mate: Number(actor.team) === Number(player.team),
+              boost: Boolean(actor._entity?.effects?.damageBoost || actor._entity?.boost === true)
+            });
+          }
+        }
+      }
+
+      window.parent.postMessage({
+        channel: 'rise-nametags',
+        type: 'state',
+        vp,
+        list,
+        w: width,
+        h: height
+      }, PARENT_ORIGIN);
+    } catch {
+
+    }
+  }
   function postTargetHud(now) {
     if (window.parent === window) return;
 
@@ -720,6 +860,7 @@
     const dt = lastFrameAt ? Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000)) : 1 / 60;
     lastFrameAt = now;
     postLevelInfo(now);
+    postNameTags(now);
     postTargetHud(now);
     postInputState(now);
 
@@ -1515,6 +1656,21 @@
   }
 
   installAntiCheatSink();
+
+  onConfig('rise-nametags', (data) => {
+    if (!data || data.type !== 'config') {
+      return;
+    }
+
+    nameTagConfig = {
+      enabled: Boolean(data.enabled),
+      player: data.player !== false,
+      invisibles: Boolean(data.invisibles),
+      animals: Boolean(data.animals),
+      mobs: Boolean(data.mobs),
+      teammates: data.teammates !== false
+    };
+  });
 
   window.RiseGame = bridge;
   installGameHooks();
