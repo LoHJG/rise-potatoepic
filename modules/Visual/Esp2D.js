@@ -61,8 +61,8 @@
   }
 
   const SETTINGS_VERSION = 'rise.esp2d.version';
-  const SETTINGS_TARGET = '4';
-  const DEFAULT_ON = { Box: 0, 'Health Bar Mode': 0, 'Armor Bar': 0, Targets: 0, Player: 1, Invisibles: 0, Animals: 0, Mobs: 0, 'Player Teammates': 1, Glow: 0 };
+  const SETTINGS_TARGET = '5';
+  const DEFAULTS = { Box: 0, 'Health Bar Mode': 0, 'Armor Bar': 0, Targets: 0, Player: 1, Invisibles: 0, Animals: 0, Mobs: 0, 'Player Teammates': 1, Glow: 0 };
 
   function migrateSettings(module) {
     if (localStorage.getItem(SETTINGS_VERSION) === SETTINGS_TARGET) {
@@ -70,15 +70,16 @@
     }
 
     for (const entry of module.settings) {
-      if (!Object.prototype.hasOwnProperty.call(DEFAULT_ON, entry.n)) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULTS, entry.n)) {
         continue;
       }
 
-      entry.v = DEFAULT_ON[entry.n];
+      entry.v = DEFAULTS[entry.n];
     }
 
     localStorage.setItem(SETTINGS_VERSION, SETTINGS_TARGET);
   }
+
 
   function syncConfig() {
     const module = getMod('2D ESP');
@@ -102,7 +103,6 @@
       box: Number(setting(module, 'Box', 0)) || 0,
       health: Number(setting(module, 'Health Bar Mode', 0)) || 0,
       armor: Boolean(setting(module, 'Armor Bar', 0)),
-      targets: Boolean(setting(module, 'Targets', 0)),
       player: Boolean(setting(module, 'Player', 1)),
       invisibles: Boolean(setting(module, 'Invisibles', 0)),
       animals: Boolean(setting(module, 'Animals', 0)),
@@ -140,11 +140,11 @@
       { t: 'e', n: 'Health Bar Mode', d: 'The style of the health bar.', v: 0, vals: ['Health', 'Standard', 'Gradient', 'None'] },
       { t: 'b', n: 'Armor Bar', d: 'Whether or not to render the armor bar.', v: 0 },
       { t: 'b', n: 'Targets', d: 'Only renders the current target.', v: 0 },
-      { t: 'b', n: 'Player', d: 'Whether or not to render players.', v: 1 },
-      { t: 'b', n: 'Invisibles', d: 'Whether or not to render invisible entities.', v: 0 },
-      { t: 'b', n: 'Animals', d: 'Whether or not to render animals.', v: 0 },
-      { t: 'b', n: 'Mobs', d: 'Whether or not to render mobs.', v: 0 },
-      { t: 'b', n: 'Player Teammates', d: 'Whether or not to render teammates.', v: 1 },
+      { t: 'b', n: 'Player', d: 'Whether or not to render players.', v: 1, e: '!V(\"Targets\")' },
+      { t: 'b', n: 'Invisibles', d: 'Whether or not to render invisible entities.', v: 0, e: '!V(\"Targets\")' },
+      { t: 'b', n: 'Animals', d: 'Whether or not to render animals.', v: 0, e: '!V(\"Targets\")' },
+      { t: 'b', n: 'Mobs', d: 'Whether or not to render mobs.', v: 0, e: '!V(\"Targets\")' },
+      { t: 'b', n: 'Player Teammates', d: 'Whether or not to render teammates.', v: 1, e: '!V(\"Targets\")' },
       { t: 'b', n: 'Glow', d: 'Whether or not to glow the box.', v: 0 }
     ],
     onRender: syncConfig,
@@ -179,6 +179,8 @@
 
   function installGame(bridge) {
     const HALF_WIDTH = 0.35;
+    const BLACK = [0, 0, 0];
+    const BACKING_ALPHA = 180 / 255;
     const corners = Array.from({ length: 8 }, () => [0, 0, 0]);
 
     let config = {
@@ -186,7 +188,6 @@
       box: 0,
       health: 0,
       armor: false,
-      targets: false,
       player: true,
       invisibles: false,
       animals: false,
@@ -273,38 +274,36 @@
         return;
       }
 
-      context.fillStyle = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`;
+      context.fillStyle = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha === undefined ? 1 : alpha})`;
       context.fillRect(x, y, w, h);
     }
 
-    function fillVertical(x, y, w, h, top, bottom) {
+    function gradient(x, y, w, h, from, to) {
       if (!allFinite(x, y, w, h) || w <= 0 || h <= 0) {
         return;
       }
 
-      const gradient = context.createLinearGradient(0, y, 0, y + h);
+      const shade = context.createLinearGradient(x, 0, x + w, 0);
 
-      gradient.addColorStop(0, `rgba(${top[0]}, ${top[1]}, ${top[2]}, 1)`);
-      gradient.addColorStop(1, `rgba(${bottom[0]}, ${bottom[1]}, ${bottom[2]}, 1)`);
-      context.fillStyle = gradient;
+      shade.addColorStop(0, `rgba(${from[0]}, ${from[1]}, ${from[2]}, 1)`);
+      shade.addColorStop(1, `rgba(${to[0]}, ${to[1]}, ${to[2]}, 1)`);
+      context.fillStyle = shade;
       context.fillRect(x, y, w, h);
     }
 
-    function fillHorizontal(x, y, w, h, left, right) {
-      if (!allFinite(x, y, w, h) || w <= 0 || h <= 0) {
-        return;
-      }
-
-      const gradient = context.createLinearGradient(x, 0, x + w, 0);
-
-      gradient.addColorStop(0, `rgba(${left[0]}, ${left[1]}, ${left[2]}, 1)`);
-      gradient.addColorStop(1, `rgba(${right[0]}, ${right[1]}, ${right[2]}, 1)`);
-      context.fillStyle = gradient;
-      context.fillRect(x, y, w, h);
+    function bloom(layer, color) {
+      context.save();
+      context.shadowColor = `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.85)`;
+      context.shadowBlur = 8;
+      layer();
+      context.shadowBlur = 18;
+      context.shadowColor = `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.45)`;
+      layer();
+      context.restore();
     }
 
     function healthColor(ratio) {
-      const k = Math.max(0.0001, Math.min(1, ratio)) / 3;
+      const k = Math.max(0, Math.min(1, ratio)) / 3;
       const index = Math.floor(k * 6);
       const f = k * 6 - index;
       const q = 1 - f;
@@ -327,37 +326,6 @@
         Math.round(a[1] + (b[1] - a[1]) * k),
         Math.round(a[2] + (b[2] - a[2]) * k)
       ];
-    }
-
-    function luma(color) {
-      return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255;
-    }
-
-    function brighten(color, reference) {
-      const target = Math.max(0.45, luma(reference) * 0.85);
-
-      if (luma(color) >= target) {
-        return color;
-      }
-
-      const blend = Math.max(0.35, Math.min(0.85, target));
-
-      return [
-        Math.round(color[0] + (reference[0] - color[0]) * blend),
-        Math.round(color[1] + (reference[1] - color[1]) * blend),
-        Math.round(color[2] + (reference[2] - color[2]) * blend)
-      ];
-    }
-
-    function bloom(layer, top, bottom) {
-      context.save();
-      context.shadowColor = `rgba(${top[0]}, ${top[1]}, ${top[2]}, 0.9)`;
-      context.shadowBlur = 10;
-      layer();
-      context.shadowColor = `rgba(${bottom[0]}, ${bottom[1]}, ${bottom[2]}, 0.5)`;
-      context.shadowBlur = 22;
-      layer();
-      context.restore();
     }
 
     function screenBox(actor, camera, forward) {
@@ -407,13 +375,13 @@
           return null;
         }
 
-        const sx = (point.x * 0.5 + 0.5) * width;
-        const sy = (-point.y * 0.5 + 0.5) * height;
+        const screenX = (point.x * 0.5 + 0.5) * width;
+        const screenY = (-point.y * 0.5 + 0.5) * height;
 
-        if (sx < left) left = sx;
-        if (sx > right) right = sx;
-        if (sy < top) top = sy;
-        if (sy > bottom) bottom = sy;
+        if (screenX < left) left = screenX;
+        if (screenX > right) right = screenX;
+        if (screenY < top) top = screenY;
+        if (screenY > bottom) bottom = screenY;
       }
 
       if (!allFinite(left, top, right, bottom) || right - left < 1 || bottom - top < 2) {
@@ -423,116 +391,138 @@
       return { x1: left, y1: top, x2: right, y2: bottom };
     }
 
-    function drawActor(actor, box) {
-      const { x1, y1, x2, y2 } = box;
+    function drawBox(box, accent, accent2) {
+      const x1 = box.x1;
+      const y1 = box.y1;
+      const x2 = box.x2;
+      const y2 = box.y2;
       const boxW = x2 - x1;
       const boxH = y2 - y1;
-      const black = [0, 0, 0];
-      const top = config.color;
-      const bottom = brighten(config.color2, config.color);
-      const thin = 2;
-      const thick = 1;
 
       if (config.box === 0) {
         const layer = () => {
-          fillVertical(x1 - thin, y1 - thin, thin, boxH + thin * 2, top, bottom);
-          fillVertical(x2, y1 - thin, thin, boxH + thin * 2, top, bottom);
-          fillHorizontal(x1 - thin, y1 - thin, boxW + thin * 2, thin, top, bottom);
-          fillHorizontal(x1 - thin, y2, boxW + thin * 2, thin, top, bottom);
+          gradient(x1, y1 + 0.5, 0.5, boxH - 0.5, accent, accent2);
+          gradient(x1, y1, boxW, 0.5, accent, accent2);
+          gradient(x2, y1, 0.5, boxH, accent, accent2);
+          gradient(x1, y2, boxW + 0.5, 0.5, accent, accent2);
         };
 
-        fill(x1 - thick - thin, y1, thick, boxH, black, 0.85);
-        fill(x1 - thick - thin, y1 - thick, boxW + thick * 2 + thin * 2, thick, black, 0.85);
-        fill(x2 + thin, y1, thick, boxH, black, 0.85);
-        fill(x1 - thick - thin, y2 + thin, boxW + thick * 2 + thin * 2, thick, black, 0.85);
+        fill(x1 - 0.5, y1 + 1, 1.5, boxH - 1.5, BLACK, 1);
+        fill(x1 - 0.5, y1 - 0.5, boxW + 1.5, 1.5, BLACK, 1);
+        fill(x2 - 0.5, y1 + 1, 1.5, boxH, BLACK, 1);
+        fill(x1 - 0.5, y2 - 0.5, boxW, 1.5, BLACK, 1);
 
         if (config.glow) {
-          bloom(layer, top, bottom);
+          bloom(layer, accent);
         }
 
         layer();
-      } else if (config.box === 1) {
-        const armX = Math.max(4, boxW / 4);
-        const armY = Math.max(4, boxH / 4);
+
+        return;
+      }
+
+      if (config.box === 1) {
+        const armX = boxW / 4;
+        const armY = boxH / 4;
         const layer = () => {
-          fillVertical(x1, y1 + 0.5, 0.5, armY, top, bottom);
-          fillVertical(x1, y2 - armY, 0.5, armY, top, bottom);
-          fillVertical(x2, y1 + 0.5, 0.5, armY, top, bottom);
-          fillVertical(x2, y2 - armY, 0.5, armY, top, bottom);
-          fillHorizontal(x1, y1, armX, 0.5, top, bottom);
-          fillHorizontal(x2 - armX, y1, armX, 0.5, top, bottom);
-          fillHorizontal(x1, y2, armX, 0.5, top, bottom);
-          fillHorizontal(x2 - armX, y2, armX, 0.5, top, bottom);
+          gradient(x1, y1 + 0.5, 0.5, armY, accent, accent2);
+          gradient(x1, y2 - armY, 0.5, armY, accent, accent2);
+          gradient(x1, y1, armX, 0.5, accent, accent2);
+          gradient(x2 - armX, y1, armX, 0.5, accent, accent2);
+          gradient(x2, y1, 0.5, armY + 0.5, accent, accent2);
+          gradient(x2, y2 - armY, 0.5, armY + 0.5, accent, accent2);
+          gradient(x1, y2, armX, 0.5, accent, accent2);
+          gradient(x2 - armX, y2, armX, 0.5, accent, accent2);
         };
 
-        fill(x1 - 0.5, y1 + 1, 1.5, armY, black, 1);
-        fill(x1 - 0.5, y2 - armY - 0.5, 1.5, armY, black, 1);
-        fill(x1 - 0.5, y1 - 0.5, armX + 1, 1.5, black, 1);
-        fill(x2 - armX - 0.5, y1 - 0.5, armX + 1.5, 1.5, black, 1);
-        fill(x2 - 0.5, y1 + 1, 1.5, armY, black, 1);
-        fill(x2 - 0.5, y2 - armY - 0.5, 1.5, armY, black, 1);
-        fill(x1 - 0.5, y2 - 0.5, armX + 1, 1.5, black, 1);
-        fill(x2 - armX - 0.5, y2 - 0.5, armX + 1.5, 1.5, black, 1);
+        fill(x1 - 0.5, y1 + 1, 1.5, armY, BLACK, 1);
+        fill(x1 - 0.5, y2 - armY - 0.5, 1.5, armY, BLACK, 1);
+        fill(x1 - 0.5, y1 - 0.5, armX + 1, 1.5, BLACK, 1);
+        fill(x2 - armX - 0.5, y1 - 0.5, armX + 1.5, 1.5, BLACK, 1);
+        fill(x2 - 0.5, y1 + 1, 1.5, armY, BLACK, 1);
+        fill(x2 - 0.5, y2 - armY - 0.5, 1.5, armY, BLACK, 1);
+        fill(x1 - 0.5, y2 - 0.5, armX + 1, 1.5, BLACK, 1);
+        fill(x2 - armX - 0.5, y2 - 0.5, armX + 1.5, 1.5, BLACK, 1);
 
         if (config.glow) {
-          bloom(layer, top, bottom);
+          bloom(layer, accent);
         }
 
         layer();
       }
+    }
 
+    function drawHealth(actor, box, accent, accent2) {
+      if (config.health === 3) {
+        return;
+      }
+
+      const x1 = box.x1;
+      const y1 = box.y1;
+      const boxH = box.y2 - box.y1;
       const maxHealth = Math.max(1, Number(actor.maxHealth) || 20);
-      const health = Math.max(0, Math.min(maxHealth, Number(actor.health) || 0));
-      const ratio = health / maxHealth;
+      const ratio = Math.max(0, Math.min(1, (Number(actor.health) || 0) / maxHealth));
+      const offset = (boxH - 2) * (1 - ratio);
+      const barHeight = boxH - offset + 0.5;
 
-      if (config.health !== 3) {
-        const offset = (boxH - 2) * (1 - ratio);
-        const fillHeight = boxH - 2 - offset + thin;
+      fill(x1 - 2.5, y1 - 0.5, 1.5, boxH + 1.5, BLACK, BACKING_ALPHA);
 
-        fill(x1 - thick - 2, y1 - thin, thick, boxH + thin * 2, black, 0.75);
+      if (config.health === 0) {
+        const color = healthColor(ratio);
 
-        if (config.health === 0) {
-          const color = healthColor(ratio);
-          const layer = () => fill(x1 - 2 - thin, y1 + offset, thin, fillHeight, color, 1);
-
-          if (config.glow) {
-            bloom(layer, color, color);
-          }
-
-          layer();
-        } else if (config.health === 1) {
-          const layer = () => fill(x1 - 2 - thin, y1 + offset, thin, fillHeight, top, 1);
-
-          if (config.glow) {
-            bloom(layer, top, top);
-          }
-
-          layer();
-        } else {
-          const color = mix(top, bottom, ratio);
-          const layer = () => fill(x1 - 2 - thin, y1 + offset, thin, fillHeight, color, 1);
-
-          if (config.glow) {
-            bloom(layer, color, color);
-          }
-
-          layer();
+        if (config.glow) {
+          bloom(() => fill(x1 - 2, y1 + offset, 2, barHeight, color, 1), color);
         }
+
+        fill(x1 - 2, y1 + offset, 0.5, barHeight, color, 1);
+
+        return;
+      }
+
+      if (config.health === 1) {
+        if (config.glow) {
+          bloom(() => fill(x1 - 2, y1 + offset, 2, barHeight, accent, 1), accent);
+        }
+
+        fill(x1 - 2, y1 + offset, 0.5, barHeight, accent, 1);
+
+        return;
+      }
+
+      const color = mix(accent, accent2, ratio);
+
+      if (config.glow) {
+        bloom(() => gradient(x1 - 2, y1 + offset, 2, barHeight, color, accent2), color);
+      }
+
+      gradient(x1 - 2, y1 + offset, 0.5, barHeight, color, accent2);
+    }
+
+    function drawArmor(actor, box, accent, accent2) {
+      if (!config.armor) {
+        return;
       }
 
       const armor = Math.max(0, Math.min(20, Number(actor._entity?.armor) || 0)) / 20;
 
-      if (config.armor && armor > 0) {
-        const layer = () => fillHorizontal(x1, y2 + 2, (boxW + 0.5) * armor, 0.5, top, mix(top, bottom, armor));
-
-        fill(x1 - 0.5, y2 + 1.5, boxW + 1.5, 1.5, black, 0.7);
-
-        if (config.glow) {
-          bloom(layer, top, bottom);
-        }
-
-        layer();
+      if (armor <= 0) {
+        return;
       }
+
+      const x1 = box.x1;
+      const y2 = box.y2;
+      const boxW = box.x2 - box.x1;
+
+      fill(x1 - 0.5, y2 + 1.5, boxW + 1.5, 1.5, BLACK, BACKING_ALPHA);
+
+      if (config.glow) {
+        bloom(() => {
+          fill(x1 - 0.5, y2 + 1.5, boxW + 1.5, 1.5, BLACK, BACKING_ALPHA);
+          gradient(x1, y2 + 2, (boxW + 2) * armor, 0.5, accent, mix(accent, accent2, armor));
+        }, accent);
+      }
+
+      gradient(x1, y2 + 2, (boxW + 0.5) * armor, 0.5, accent, mix(accent, accent2, armor));
     }
 
     function draw() {
@@ -562,9 +552,9 @@
         return;
       }
 
-      const camera = gh?.debug?.gfx?.camera;
-      const player = gh?.debug?.player;
-      const actors = gh?.debug?.match?.actors;
+      const camera = gh.debug?.gfx?.camera;
+      const player = gh.debug?.player;
+      const actors = gh.debug?.match?.actors;
 
       if (!camera || !player?.pos || !Array.isArray(actors)) {
         return;
@@ -574,14 +564,15 @@
 
       camera.getWorldDirection(forward);
 
-      const aura = window.RiseAuraTarget;
+      const accent = config.color;
+      const accent2 = config.color2;
 
       for (const actor of actors) {
-        if (!actor?.pos || actor.alive === false) {
+        if (!actor?.pos || actor.alive === false || actor === player) {
           continue;
         }
 
-        if (actor === player) {
+        if (actor._entity?.invisible === true) {
           continue;
         }
 
@@ -605,19 +596,15 @@
           continue;
         }
 
-        if (actor._entity?.invisible === true && !config.invisibles) {
-          continue;
-        }
-
-        if (config.targets && aura && actor._entity !== aura._entity) {
-          continue;
-        }
-
         const box = screenBox(actor, camera, forward);
 
-        if (box) {
-          drawActor(actor, box);
+        if (!box) {
+          continue;
         }
+
+        drawBox(box, accent, accent2);
+        drawHealth(actor, box, accent, accent2);
+        drawArmor(actor, box, accent, accent2);
       }
     }
 
@@ -649,7 +636,6 @@
         box: Number(data.box) || 0,
         health: Number(data.health) || 0,
         armor: Boolean(data.armor),
-        targets: Boolean(data.targets),
         player: data.player !== false,
         invisibles: Boolean(data.invisibles),
         animals: Boolean(data.animals),

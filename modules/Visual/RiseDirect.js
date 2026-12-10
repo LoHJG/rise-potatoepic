@@ -182,6 +182,10 @@
       v: setting.v ? 1 : 0
     };
 
+    if (typeof setting.e === 'string') {
+      data.e = setting.e;
+    }
+
     if (setting.t === 'n') {
       data.cls = 'NumberValue';
       data.t = 'n';
