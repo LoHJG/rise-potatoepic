@@ -184,6 +184,8 @@ export function createInterface(H) {
     lay.blurR = 0.5 * ((IF && gv(IF, "blurRadius")) || 12) * ((IF && gv(IF, "blurCompression")) || 3) * (W / 1920);
     lay.bloomR = 0.5 * ((IF && gv(IF, "bloomRadius")) || 14) * ((IF && gv(IF, "bloomCompression")) || 2) * (W / 1920);
     lay.S = st.S;
+    lay.round = Math.max(0, Number((IF && gv(IF, "roundingRadius")) || 4)) * HUDK;
+    lay.bloom = Math.max(2, 0.5 * ((IF && gv(IF, "bloomRadius")) || 14) * ((IF && gv(IF, "bloomCompression")) || 2));
   }
 
   function tx(t, x, y, size, c, f, hc) {
@@ -488,17 +490,14 @@ export function createInterface(H) {
     const w = tw + H.tw(value, size, FT.P) + 6 * HUDK;
     const h = 21 * HUDK;
     const ty = y + h / 2.05 - LH(size) / 4;
+    const rd = lay.round;
 
-
-    frostPage(x, y, w, h, ROUND);
-    H.R(x, y, w, h, SURFACE(), ROUND);
+    if (lay.sh) H.bloom(x + 0.5, y + 0.5, w - 1, h - 2, lay.bloom, rd + HUDK, C(0, 0, 0, 190 / 255));
+    if (lay.sh) frostPage(x, y, w, h, name === 'FPSCounter' ? rd + HUDK : rd);
+    H.R(x, y, w, h, SURFACE(), rd);
     if (label) H.TD(label, x + 3 * HUDK, ty, size, col(themeC()[0]), FT.B);
     H.TD(value, x + 3 * HUDK + tw, ty, size, col([255, 255, 255]), FT.P);
 
-    if (lay.sh) {
-      const sig = Math.max(2, lay.bloomR || 8);
-      H.ringR(x + 0.5, y + 0.5, w - 1, h - 2, sig, ROUND + HUDK, Math.max(3, sig * 2), C(0, 0, 0, 55 / 255));
-    }
     HR[name] = { x, y, w, h };
   }
 
@@ -627,18 +626,20 @@ export function createInterface(H) {
         const boxH = (nh - 2 * HUDK + hh) + 4 * HUDK;
         const boxY = top - boxH + HUDK;
 
-        if (overlays) {
-          frostPage(cx - pad - nw / 2, boxY, nw + pad * 2, boxH, Math.max(1, ROUND));
-        }
-
-        H.R(cx - pad - nw / 2, boxY, nw + pad * 2, boxH, SURFACE(), Math.max(1, ROUND - HUDK));
-        H.TD(t.name, cx - nw / 2, boxY + 4 * HUDK, nameSize, col(themeC()[0]), FT.P);
+        const rd = Math.max(1, lay.round);
+        const bx = cx - pad - nw / 2;
 
         if (overlays && lay.sh) {
-          const glow = t.boost ? C(255, 30, 30, 70 / 255) : C(0, 0, 0, 74 / 255);
-          const sig = Math.max(2, lay.bloomR || 8);
-          H.ringR(cx - pad - nw / 2 + 0.5, boxY + 0.5, nw + pad * 2 - 1, boxH - 1, sig, Math.max(1, ROUND), Math.max(3, sig * 2), glow);
+          const glow = t.boost ? C(255, 30, 30, 235 / 255) : C(0, 0, 0, 1);
+          H.bloom(bx + 0.5, boxY + 0.5, nw + pad * 2 - 1, boxH - 1, lay.bloom, rd, glow);
         }
+        if (overlays && lay.sh) frostPage(bx, boxY, nw + pad * 2, boxH, rd);
+
+        const bsurf = t.boost
+          ? C(89, 14, 14, (lay.bgA || 110) / 255)
+          : SURFACE();
+        H.R(bx, boxY, nw + pad * 2, boxH, bsurf, Math.max(1, rd - HUDK));
+        H.TD(t.name, cx - nw / 2 - 0.5 * HUDK, boxY + 3.5 * HUDK, nameSize, col(themeC()[0]), FT.P);
 
         if (showHealth) {
           const hp = String(Math.round(Number(t.hp) || 0));
@@ -678,17 +679,11 @@ export function createInterface(H) {
       } else {
         const overlays = !!modVal('Name Tags', 'Overlays (Bloom/Blur)', 1);
 
-        if (overlays) {
-          frostPage(rx, ry, tw + pad * 2, height + pad * 2, 0);
-        }
+        if (overlays && lay.sh) H.bloom(rx, ry, tw + pad * 2, height + pad * 2, lay.bloom, 0, C(0, 0, 0, 190 / 255));
+        if (overlays && lay.sh) frostPage(rx, ry, tw + pad * 2, height + pad * 2, 0);
 
         H.R(rx, ry, tw + pad * 2, height + pad * 2, SURFACE(), 0);
-        H.TD(text, cx - tw / 2, ry + 3 * HUDK, size, col([255, 255, 255]), FT.P);
-
-        if (overlays && lay.sh) {
-          const sig = Math.max(2, lay.bloomR || 8);
-          H.ringR(rx, ry, tw + pad * 2, height + pad * 2, sig, 0, Math.max(3, sig * 2), C(0, 0, 0, 74 / 255));
-        }
+        H.TD(text, cx - tw / 2 + 0.5 * HUDK, ry + 3 * HUDK, size, col([255, 255, 255]), FT.P);
       }
     }
   }

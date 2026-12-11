@@ -599,7 +599,6 @@
 
       
       
-      // riseBlank 空屏只是为了让鼠标出来，不算菜单开着，HUD 不能因此隐藏
       const inGame = Boolean(game && game.state === 'play') && !isMenuScreen(game.ui?.screen);
 
       window.parent.postMessage({

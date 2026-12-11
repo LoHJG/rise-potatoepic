@@ -304,6 +304,99 @@ function TDR(x, y, w, h, sig, rad, color) {
   const e = haloRectTex(wc, hc, sig, L(rad));
   D.AddImage(e.t, new ImVec2(X(x) - e.m, Y(y) - e.m), new ImVec2(X(x) + wc + e.m, Y(y) + hc + e.m), new ImVec2(0, 0), new ImVec2(1, 1), color);
 }
+const BLC = new Map();
+const bloomKernel = (size) => {
+  const f = size / 2;
+  const k = new Float32Array(size);
+  let sum = 0;
+  for (let i = 0; i < size; i++) {
+    const a = i / f;
+    k[i] = (1 / (Math.abs(f) * 2.5066283)) * Math.exp(-0.5 * a * a);
+    sum += i > 0 ? k[i] * 2 : k[0];
+  }
+  for (let i = 0; i < size; i++) k[i] /= sum;
+  return k;
+};
+function bloomTex(wc, hc, sig, rad) {
+  const key = Math.round(wc) + "|" + Math.round(hc) + "|" + Math.round(sig * 2) + "|" + Math.round(rad);
+  let e = BLC.get(key);
+  if (e) return e;
+
+  const comp = 2;
+  const size = Math.max(2, Math.round((sig / comp) * 2));
+  const kern = bloomKernel(size);
+  const m = size * comp + 1;
+  const bw = Math.max(2, Math.round(wc));
+  const bh = Math.max(2, Math.round(hc));
+  const cw = bw + m * 2;
+  const chh = bh + m * 2;
+  const rr = Math.max(0, Math.min(Math.round(rad), Math.min(bw, bh) / 2));
+
+  const cv = document.createElement("canvas");
+  cv.width = cw;
+  cv.height = chh;
+  const cx = cv.getContext("2d");
+  cx.fillStyle = "#fff";
+  cx.beginPath();
+  if (rr > 0 && cx.roundRect) cx.roundRect(m, m, bw, bh, rr);
+  else cx.rect(m, m, bw, bh);
+  cx.fill();
+  const src = cx.getImageData(0, 0, cw, chh).data;
+
+  const n = cw * chh;
+  const a0 = new Float32Array(n);
+  for (let i = 0; i < n; i++) a0[i] = src[i * 4 + 3] / 255;
+  const a1 = new Float32Array(n);
+  const a2 = new Float32Array(n);
+  const step = comp;
+
+  for (let y = 0; y < chh; y++) {
+    const row = y * cw;
+    for (let x = 0; x < cw; x++) {
+      let acc = a0[row + x] * kern[0];
+      for (let f = 1; f < size; f++) {
+        const d = f * step;
+        const l = x - d >= 0 ? a0[row + x - d] : 0;
+        const r = x + d < cw ? a0[row + x + d] : 0;
+        acc += (l + r) * kern[f];
+      }
+      a1[row + x] = acc;
+    }
+  }
+  for (let x = 0; x < cw; x++) {
+    for (let y = 0; y < chh; y++) {
+      let acc = a1[y * cw + x] * kern[0];
+      for (let f = 1; f < size; f++) {
+        const d = f * step;
+        const u = y - d >= 0 ? a1[(y - d) * cw + x] : 0;
+        const b = y + d < chh ? a1[(y + d) * cw + x] : 0;
+        acc += (u + b) * kern[f];
+      }
+      a2[y * cw + x] = a0[y * cw + x] > 0.02 ? 0 : acc;
+    }
+  }
+
+  const out = cx.createImageData(cw, chh);
+  for (let i = 0; i < n; i++) {
+    const a = a2[i] <= 0 ? 0 : a2[i] >= 1 ? 255 : (a2[i] * 255) | 0;
+    out.data[i * 4] = 255;
+    out.data[i * 4 + 1] = 255;
+    out.data[i * 4 + 2] = 255;
+    out.data[i * 4 + 3] = a;
+  }
+  cx.putImageData(out, 0, 0);
+
+  e = { t: tex(cv, false), m };
+  if (BLC.size > 96) BLC.clear();
+  BLC.set(key, e);
+  return e;
+}
+function bloom(x, y, w, h, sig, rad, color) {
+  const wc = L(w), hc = L(h);
+  if (wc <= 0.5 || hc <= 0.5) return;
+  const e = bloomTex(wc, hc, sig, L(rad));
+  D.AddImage(e.t, new ImVec2(X(x) - e.m, Y(y) - e.m), new ImVec2(X(x) + wc + e.m, Y(y) + hc + e.m), new ImVec2(0, 0), new ImVec2(1, 1), color);
+}
 const IMGPX = (t, x, y, w, h, u0, v0, u1, v1, c = 0xffffffff) => D.AddImage(t, new ImVec2(x, y), new ImVec2(x + w, y + h), new ImVec2(u0, v0), new ImVec2(u1, v1), c);
 const IMGR = (t, x, y, w, h, c, r, f) => D.AddImageRounded(t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), c, L(r), f);
 const CLIP = (x, y, w, h) => D.PushClipRect(new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), true);
@@ -1623,6 +1716,7 @@ const hud = createInterface({
   blurBg: () => BLANK,
   rs: (x, y, w, h, c, r, th) => RS(x, y, w, h, c, r, th),
   ringR: (x, y, w, h, sig, rad, th, c) => RR(x, y, w, h, sig, rad, th, c),
+  bloom: (x, y, w, h, sig, rad, c, solid) => bloom(x, y, w, h, sig, rad, c, solid),
   clip: (x, y, w, h) => CLIP(x, y, w, h),
   unclip: () => UNCLIP(),
   IMGPX, cw: () => (RECT ? RECT.x + RECT.w : canvas.width / dpr), ch: () => (RECT ? RECT.y + RECT.h : canvas.height / dpr),
