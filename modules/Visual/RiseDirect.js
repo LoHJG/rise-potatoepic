@@ -732,6 +732,34 @@
   window.drawRise = drawRise;
   window.hideRiseFrame = hide;
   window.closeRiseUi = closeRiseUi;
+  let valueWriteTimer = 0;
+
+  window.__riseSetValue = (riseModuleName, fieldIndex, value) => {
+    try {
+      const mod = MODS.find((entry) => riseName(entry) === riseModuleName);
+
+      if (!mod) return;
+
+      const setting = mod.settings[Number(fieldIndex)];
+
+      if (!setting) return;
+
+      if (setting.t === 'r' && Array.isArray(value)) setting.v = Number(value[0]) || 0;
+      else if (setting.t === 'b') setting.v = value ? 1 : 0;
+      else if (setting.t === 'n') setting.v = Number(value) || 0;
+      else if (setting.t === 's') setting.v = String(value ?? '');
+      else setting.v = value;
+
+      mod.__dirty = true;
+
+      clearTimeout(valueWriteTimer);
+      valueWriteTimer = setTimeout(() => {
+        storeState({ modules: [{ n: riseModuleName, on: mod.on ? 1 : 0, x: moduleValues(mod) }] });
+      }, 250);
+    } catch {
+
+    }
+  };
   window.syncRiseInterfaceSettings = syncRiseInterfaceSettings;
   window.RiseModules = () => window.__RISE_MODULES__ || [];
 })();

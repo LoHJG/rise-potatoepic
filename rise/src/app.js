@@ -732,6 +732,16 @@ const st = {
 const rowMap = new Map();
 const catAnim = CATS.map(() => new Anim(0, 200, LINEAR));
 
+function pushValue(o, value) {
+  if (!o || !o.mod || !o.v) return;
+  o.v.v = value;
+  try {
+    if (typeof globalThis.__riseSetValue === "function") globalThis.__riseSetValue(o.mod.n, String(o.v.f), value);
+  } catch {
+
+  }
+}
+
 function getRow(m) {
   let r = rowMap.get(m);
   if (!r) {
@@ -739,7 +749,7 @@ function getRow(m) {
     r.vm = new Map();
     for (const v of m.x || []) {
       const sp = (v.mx - v.mn) || 1;
-      const o = { v, on: v.v, lo: v.a, hi: v.b, dv: v.v, dlo: v.a, dhi: v.b, azA: 0, azA2: 0, tl: 0, axp: new Anim(v.v ? 5 : 0, 100, LINEAR), drag: null, hb: v.h || v.p ? 1 : 0, pm: v.p ? v.p[0] : null, pmv: v.pmv || null };
+      const o = { v, mod: m, on: v.v, lo: v.a, hi: v.b, dv: v.v, dlo: v.a, dhi: v.b, azA: 0, azA2: 0, tl: 0, axp: new Anim(v.v ? 5 : 0, 100, LINEAR), drag: null, hb: v.h || v.p ? 1 : 0, pm: v.p ? v.p[0] : null, pmv: v.pmv || null };
       o.az = Math.min(1, Math.max(0, ((v.v === undefined ? v.mn : v.v) - v.mn) / sp));
       o.az2 = Math.min(1, Math.max(0, ((v.b === undefined ? v.mn : v.b) - v.mn) / sp));
       if (v.e) o.fn = new Function("V", "G", "EQ", "EQ2", "INC", "return (" + v.e + ")");
@@ -1432,7 +1442,7 @@ function frame(now) {
         o.on = o.lo;
       } else {
         o.on = val;
-        o.v.v = val;
+        pushValue(o, val);
         o.az = span ? Math.min(1, Math.max(0, (val - o.v.mn) / span)) : 0;
       }
     }
@@ -1575,11 +1585,11 @@ canvas.addEventListener("mousedown", (e) => {
   for (const it of vlay(r, hit.y)) {
     const o = it.o, t = o.v.t, vy = it.y, vx = 114 + it.ind;
     if (p.y >= vy - 4 && p.y <= vy + it.h - 4) {
-      if (t === "b") { o.on = !o.on; o.v.v = o.on ? 1 : 0; return; }
+      if (t === "b") { o.on = !o.on; pushValue(o, o.on ? 1 : 0); return; }
       if (t === "m") {
         const idx = o.v.o.indexOf(o.on);
         o.on = o.v.o[(idx + (e.button === 2 ? -1 : 1) + o.v.o.length) % o.v.o.length];
-        o.v.v = o.on;
+        pushValue(o, o.on);
         return;
       }
       if (t === "n" || t === "r") {
@@ -1631,7 +1641,7 @@ function commitField() {
   const tgt = st.edit;
   st.edit = null;
   if (!tgt || tgt === "search" || tgt.buf === undefined) return;
-  if (tgt.t === "s") { tgt.o.on = tgt.buf; return; }
+  if (tgt.t === "s") { tgt.o.on = tgt.buf; pushValue(tgt.o, tgt.buf); return; }
   const o = tgt.o;
   const mn = Number.isFinite(Number(o.v.mn)) ? Number(o.v.mn) : -1e9;
   const mx = Number.isFinite(Number(o.v.mx)) ? Number(o.v.mx) : 1e9;
@@ -1639,13 +1649,16 @@ function commitField() {
   if (tgt.t === "n") {
     const v = parseFloat(tgt.buf.trim());
     o.on = Number.isFinite(v) ? cl(v) : o.dv;
+    pushValue(o, o.on);
     o.az = Math.max(0, Math.min(1, (Number(o.on) - mn) / sp));
   } else {
     const ps = tgt.buf.split(" ").filter((z) => z.trim() !== "").map(Number).filter((z) => Number.isFinite(z));
     if (ps.length === 2) { o.lo = cl(Math.min(ps[0], ps[1])); o.hi = cl(Math.max(ps[0], ps[1])); }
     else { o.lo = o.dlo; o.hi = o.dhi; }
+    o.on = o.lo;
     o.az = Math.max(0, Math.min(1, (o.lo - mn) / sp));
     o.az2 = Math.max(0, Math.min(1, (o.hi - mn) / sp));
+    pushValue(o, o.lo);
   }
 }
 
