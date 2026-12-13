@@ -23,13 +23,7 @@
   let since = 0;
   let fps = 0;
 
-  function draw() {
-    const module = getMod('FPS Counter');
-
-    if (!module?.on) {
-      return;
-    }
-
+  function sample() {
     const now = performance.now();
 
     if (!since) {
@@ -42,9 +36,12 @@
       fps = Math.round((frames * 1000) / (now - since));
       frames = 0;
       since = now;
+      HUD_API().fps = fps;
     }
+  }
 
-    HUD_API().fps = fps;
+  function draw() {
+    sample();
   }
 
   register({

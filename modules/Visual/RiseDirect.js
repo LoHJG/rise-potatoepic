@@ -640,6 +640,14 @@
       bridge.setGameScreen(Boolean(data.inGame));
     }
 
+    if (window.__RISE_HUD__) {
+      const ping = Math.max(0, Math.round(Number(data.ping) || 0));
+
+      if (window.__RISE_HUD__.ping !== ping) {
+        window.__RISE_HUD__.ping = ping;
+      }
+    }
+
     
     const root = document.documentElement;
 

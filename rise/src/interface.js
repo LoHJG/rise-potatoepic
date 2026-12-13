@@ -331,8 +331,13 @@ export function createInterface(H) {
     const mm = String(t.getMinutes()).padStart(2, "0");
     const TIME = hh + ":" + mm + " " + (t.getHours() < 12 ? "AM" : "PM");
     if (IF && gv(IF, "showTime")) parts.push([" [", G170], [TIME, [255, 255, 255]], ["]", G170]);
-    if (IF && gv(IF, "showFps")) parts.push([" [", G170], ["120 FPS", [255, 255, 255]], ["]", G170]);
-    if (IF && gv(IF, "showPing")) parts.push([" [", G170], ["83ms", [255, 255, 255]], ["]", G170]);
+
+    const hudData = HD();
+    const fpsNow = Math.max(0, Math.round(Number(hudData.fps) || 0));
+    const pingNow = Math.max(0, Math.round(Number(hudData.ping) || 0));
+
+    if (IF && gv(IF, "showFps")) parts.push([" [", G170], [fpsNow + " FPS", [255, 255, 255]], ["]", G170]);
+    if (IF && gv(IF, "showPing")) parts.push([" [", G170], [pingNow + "ms", [255, 255, 255]], ["]", G170]);
     let wx = 3;
     for (const p of parts) {
       H.TD(p[0], wx, 3, f.s, col(p[1]), f.f);

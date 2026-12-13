@@ -490,6 +490,121 @@
     });
   }
 
+  let selfPing = 0;
+  let selfPingSeq = 0;
+  let selfPingAt = 0;
+  const selfPings = new Map();
+
+  function hookPong() {
+    try {
+      const NetClient = window.NetClient;
+
+      if (!NetClient || !NetClient.prototype || NetClient.prototype.__risePong) {
+        return;
+      }
+
+      const original = NetClient.prototype.onMessage;
+
+      if (typeof original !== 'function') {
+        return;
+      }
+
+      NetClient.prototype.onMessage = function risePong(message) {
+        try {
+          if (message && message.t === 'pong') {
+            const at = selfPings.get(message.i);
+
+            if (at) {
+              selfPings.delete(message.i);
+              selfPing = Math.max(1, Math.round(performance.now() - at));
+            }
+          }
+        } catch {
+
+        }
+
+        return original.apply(this, arguments);
+      };
+
+      NetClient.prototype.__risePong = true;
+    } catch {
+
+    }
+  }
+
+  function pingTick(now) {
+    try {
+      const net = game?.net;
+
+      if (!net || typeof net.send !== 'function' || net !== undefined && !net.ws) {
+        return;
+      }
+
+      if (net.ws && net.ws.readyState !== 1) {
+        return;
+      }
+
+      if (now - selfPingAt < 3000) {
+        return;
+      }
+
+      selfPingAt = now;
+
+      const id = ++selfPingSeq;
+
+      selfPings.set(id, now);
+
+      if (selfPings.size > 8) {
+        selfPings.delete(selfPings.keys().next().value);
+      }
+
+      net.send({ t: 'ping', i: id });
+    } catch {
+
+    }
+  }
+
+  function samplePing() {
+    try {
+      const telemetry = typeof Telemetry !== 'undefined' ? Telemetry : null;
+
+      if (telemetry && Array.isArray(telemetry.rtt) && telemetry.rtt.length) {
+        return Math.max(0, Math.round(telemetry.rtt[telemetry.rtt.length - 1]));
+      }
+    } catch {
+
+    }
+
+    if (selfPing > 0) {
+      return selfPing;
+    }
+
+    try {
+      const net = window.XZE?.R?.net;
+
+      if (net) {
+        if (Number.isFinite(net.latAll)) {
+          return Math.max(0, Math.round(net.latAll));
+        }
+
+        const lat = net.lat;
+
+        if (lat && typeof lat === 'object') {
+          const values = Object.values(lat).filter((value) => Number.isFinite(value));
+
+          if (values.length) {
+            return Math.max(0, Math.round(values.reduce((sum, value) => sum + value, 0) / values.length));
+          }
+        }
+
+        return 0;
+      }
+    } catch {
+
+    }
+
+    return 0;
+  }
   function postLevelInfo(now) {
     try {
       if (window.parent === window) return;
@@ -573,29 +688,10 @@
 
       }
 
-      let ping = null;
+      hookPong();
+      pingTick(now);
 
-      try {
-        let telemetry = null;
-
-        try {
-          telemetry = typeof Telemetry !== 'undefined' ? Telemetry : null;
-        } catch {
-
-        }
-
-        if (!telemetry) {
-          telemetry = window.Telemetry || null;
-        }
-
-        const samples = telemetry?.rtt;
-
-        if (Array.isArray(samples) && samples.length) {
-          ping = Math.round(samples[samples.length - 1]);
-        }
-      } catch {
-
-      }
+      const ping = samplePing();
 
       
       
