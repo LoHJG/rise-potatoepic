@@ -6,6 +6,43 @@
   }
 
   const PARENT_ORIGIN = 'https://www.bilibili.com';
+  const liveSockets = new Set();
+
+  (function trackWebSockets() {
+    try {
+      const Native = window.WebSocket;
+
+      if (!Native || Native.__riseTracked) {
+        return;
+      }
+
+      function Tracked(url, protocols) {
+        const socket = protocols === undefined ? new Native(url) : new Native(url, protocols);
+
+        try {
+          liveSockets.add(socket);
+          socket.addEventListener('close', () => liveSockets.delete(socket));
+          socket.addEventListener('error', () => liveSockets.delete(socket));
+        } catch {
+
+        }
+
+        return socket;
+      }
+
+      Tracked.prototype = Native.prototype;
+      Object.setPrototypeOf(Tracked, Native);
+
+      for (const key of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) {
+        Tracked[key] = Native[key];
+      }
+
+      Tracked.__riseTracked = true;
+      window.WebSocket = Tracked;
+    } catch {
+
+    }
+  })();
   const configHandlers = new Map();
   const frameCallbacks = [];
   const autoFireRequests = new Set();
@@ -495,7 +532,105 @@
   let selfPingAt = 0;
   const selfPings = new Map();
 
+  let rtcRtt = 0;
+  let rtcRttAt = 0;
+
+  function openSocketOrigin() {
+    for (const socket of liveSockets) {
+      try {
+        if (socket && socket.readyState === 1 && socket.url) {
+          const url = new URL(socket.url);
+          const scheme = url.protocol === 'wss:' ? 'https:' : url.protocol === 'ws:' ? 'http:' : url.protocol;
+
+          return scheme + '//' + url.host;
+        }
+      } catch {
+
+      }
+    }
+
+    return '';
+  }
+
+  function online() {
+    if (openSocketOrigin()) {
+      return true;
+    }
+
+    try {
+      if (game?.net) {
+        return true;
+      }
+    } catch {
+
+    }
+
+    return rtcRtt > 0 && performance.now() - rtcRttAt < 15000;
+  }
+
+  function hookRtcStats() {
+    try {
+      const RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+
+      if (!RTC || !RTC.prototype || RTC.prototype.__riseRtt) {
+        return;
+      }
+
+      const original = RTC.prototype.getStats;
+
+      if (typeof original !== 'function') {
+        return;
+      }
+
+      const read = (report) => {
+        try {
+          const entries = [];
+
+          if (report && typeof report.forEach === 'function') {
+            report.forEach((value) => entries.push(value));
+          }
+
+          for (const entry of entries) {
+            if (!entry || entry.type !== 'candidate-pair') {
+              continue;
+            }
+
+            if (!(entry.nominated || entry.selected) || entry.state !== 'succeeded') {
+              continue;
+            }
+
+            const value = Number(entry.currentRoundTripTime);
+
+            if (Number.isFinite(value) && value > 0) {
+              rtcRtt = Math.max(1, Math.round(value * 1000));
+              rtcRttAt = performance.now();
+            }
+          }
+        } catch {
+
+        }
+
+        return report;
+      };
+
+      RTC.prototype.getStats = function riseRttStats(...args) {
+        const result = original.apply(this, args);
+
+        if (result && typeof result.then === 'function') {
+          return result.then(read);
+        }
+
+        return read(result);
+      };
+
+      RTC.prototype.__riseRtt = true;
+    } catch {
+
+    }
+  }
+
   function hookPong() {
+    hookRtcStats();
     try {
       const NetClient = window.NetClient;
 
@@ -532,15 +667,84 @@
     }
   }
 
+  let httpPing = 0;
+  let httpPingAt = 0;
+  let httpPingBusy = false;
+
+  function baseUrl() {
+    const origin = openSocketOrigin();
+
+    if (origin) {
+      return origin;
+    }
+
+    try {
+      if (typeof RoomService !== 'undefined' && RoomService && typeof RoomService.base === 'function') {
+        const base = RoomService.base();
+
+        if (base) {
+          return String(base);
+        }
+      }
+    } catch {
+
+    }
+
+    try {
+      return location.origin;
+    } catch {
+
+    }
+
+    return '';
+  }
+
+  function httpPingTick(now) {
+    if (httpPingBusy || now - httpPingAt < 4000) {
+      return;
+    }
+
+    if (!online()) {
+      return;
+    }
+
+    const base = baseUrl();
+
+    if (!base) {
+      return;
+    }
+
+    httpPingAt = now;
+    httpPingBusy = true;
+
+    const url = base.replace(/\/+$/, '') + '/favicon.ico?_rise=' + Math.floor(now);
+    const started = performance.now();
+
+    try {
+      fetch(url, { cache: 'no-store', mode: 'no-cors', credentials: 'omit' })
+        .then(() => {
+          httpPing = Math.max(1, Math.round(performance.now() - started));
+        })
+        .catch(() => {
+
+        })
+        .then(() => {
+          httpPingBusy = false;
+        });
+    } catch {
+      httpPingBusy = false;
+    }
+  }
+
   function pingTick(now) {
     try {
       const net = game?.net;
 
-      if (!net || typeof net.send !== 'function' || net !== undefined && !net.ws) {
+      if (!net || typeof net.send !== 'function') {
         return;
       }
 
-      if (net.ws && net.ws.readyState !== 1) {
+      if (!net.ws || net.ws.readyState !== 1) {
         return;
       }
 
@@ -565,11 +769,34 @@
   }
 
   function samplePing() {
+    let net = null;
+    let serverNet = null;
+
+    try {
+      net = window.XZE?.R?.net || null;
+    } catch {
+
+    }
+
+    try {
+      serverNet = game?.net || null;
+    } catch {
+
+    }
+
+    if (!online()) {
+      return 0;
+    }
+
     try {
       const telemetry = typeof Telemetry !== 'undefined' ? Telemetry : null;
 
       if (telemetry && Array.isArray(telemetry.rtt) && telemetry.rtt.length) {
-        return Math.max(0, Math.round(telemetry.rtt[telemetry.rtt.length - 1]));
+        const last = Number(telemetry.rtt[telemetry.rtt.length - 1]);
+
+        if (Number.isFinite(last) && last > 0) {
+          return Math.max(1, Math.round(last));
+        }
       }
     } catch {
 
@@ -579,28 +806,28 @@
       return selfPing;
     }
 
-    try {
-      const net = window.XZE?.R?.net;
+    if (rtcRtt > 0 && performance.now() - rtcRttAt < 15000) {
+      return rtcRtt;
+    }
 
-      if (net) {
-        if (Number.isFinite(net.latAll)) {
-          return Math.max(0, Math.round(net.latAll));
-        }
-
-        const lat = net.lat;
-
-        if (lat && typeof lat === 'object') {
-          const values = Object.values(lat).filter((value) => Number.isFinite(value));
-
-          if (values.length) {
-            return Math.max(0, Math.round(values.reduce((sum, value) => sum + value, 0) / values.length));
-          }
-        }
-
-        return 0;
+    if (net) {
+      if (Number.isFinite(net.latAll) && net.latAll > 0) {
+        return Math.max(1, Math.round(net.latAll));
       }
-    } catch {
 
+      const lat = net.lat;
+
+      if (lat && typeof lat === 'object') {
+        const values = Object.values(lat).filter((value) => Number.isFinite(value) && value > 0);
+
+        if (values.length) {
+          return Math.max(1, Math.round(values.reduce((sum, value) => sum + value, 0) / values.length));
+        }
+      }
+    }
+
+    if (httpPing > 0) {
+      return httpPing;
     }
 
     return 0;
@@ -690,6 +917,7 @@
 
       hookPong();
       pingTick(now);
+      httpPingTick(now);
 
       const ping = samplePing();
 
@@ -1708,6 +1936,15 @@
 
     const PatchedWebSocket = function RiseWebSocket(...args) {
       const socket = new NativeWebSocket(...args);
+
+      try {
+        liveSockets.add(socket);
+        socket.addEventListener('close', () => liveSockets.delete(socket));
+        socket.addEventListener('error', () => liveSockets.delete(socket));
+      } catch {
+
+      }
+
       const nativeSend = socket.send;
 
       Object.defineProperty(socket, 'send', {
