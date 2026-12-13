@@ -9,6 +9,8 @@
   const IRON_BARS = 1381;
   const STONE_BRICKS = 23;
   const LOOP_MS = 250;
+  const TOP_BENCH = 999999999;
+  const TOP_CORES = 256;
 
   if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith('/toy/potatoepic/')) {
     bootGame();
@@ -140,7 +142,195 @@
     let killAIEnabled = true;
     let jailCellEnabled = true;
     let funnyAIEnabled = false;
+    let spoofOn = false;
+    let spoofUndo = [];
     const lastCage = new Map();
+
+    function fakeConnection() {
+      return {
+        type: 'ethernet',
+        effectiveType: '4g',
+        downlink: 10000,
+        downlinkMax: 10000,
+        uplink: 10000,
+        rtt: 1,
+        saveData: false,
+        onchange: null,
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return true;
+        }
+      };
+    }
+
+    function patchStats(report) {
+      try {
+        const entries = [];
+
+        if (report && typeof report.forEach === 'function') {
+          report.forEach((value) => entries.push(value));
+        }
+
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object') {
+            continue;
+          }
+
+          if ('currentRoundTripTime' in entry) {
+            entry.currentRoundTripTime = 0.001;
+          }
+
+          if ('roundTripTime' in entry) {
+            entry.roundTripTime = 0.001;
+          }
+
+          if ('totalRoundTripTime' in entry) {
+            entry.totalRoundTripTime = 0.001;
+          }
+        }
+      } catch {
+
+      }
+
+      return report;
+    }
+
+    function applySpoof() {
+      if (spoofOn) {
+        return;
+      }
+
+      spoofOn = true;
+      spoofUndo = [];
+
+      try {
+        const cores = Object.getOwnPropertyDescriptor(Navigator.prototype, 'hardwareConcurrency');
+
+        Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', {
+          configurable: true,
+          get: () => TOP_CORES
+        });
+
+        spoofUndo.push(() => {
+          if (cores) {
+            Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', cores);
+          } else {
+            delete Navigator.prototype.hardwareConcurrency;
+          }
+        });
+      } catch {
+
+      }
+
+      try {
+        const conn = Object.getOwnPropertyDescriptor(Navigator.prototype, 'connection')
+          || Object.getOwnPropertyDescriptor(Navigator.prototype, 'webkitConnection');
+        const fake = fakeConnection();
+
+        Object.defineProperty(Navigator.prototype, 'connection', {
+          configurable: true,
+          get: () => fake
+        });
+        Object.defineProperty(Navigator.prototype, 'webkitConnection', {
+          configurable: true,
+          get: () => fake
+        });
+
+        spoofUndo.push(() => {
+          if (conn) {
+            Object.defineProperty(Navigator.prototype, 'connection', conn);
+          } else {
+            delete Navigator.prototype.connection;
+          }
+
+          delete Navigator.prototype.webkitConnection;
+        });
+      } catch {
+
+      }
+
+      try {
+        const proto = WebSocket.prototype;
+        const originalSend = proto.send;
+
+        proto.send = function riseSpoofSend(data) {
+          try {
+            if (typeof data === 'string' && data.indexOf('"bench"') !== -1) {
+              const message = JSON.parse(data);
+
+              if (message && typeof message === 'object') {
+                if ('bench' in message) {
+                  message.bench = TOP_BENCH;
+                }
+
+                if ('net' in message) {
+                  message.net = 'ethernet';
+                }
+
+                if ('cores' in message) {
+                  message.cores = TOP_CORES;
+                }
+
+                data = JSON.stringify(message);
+              }
+            }
+          } catch {
+
+          }
+
+          return originalSend.call(this, data);
+        };
+
+        spoofUndo.push(() => {
+          proto.send = originalSend;
+        });
+      } catch {
+
+      }
+
+      try {
+        const RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+
+        if (RTC && RTC.prototype && typeof RTC.prototype.getStats === 'function') {
+          const originalStats = RTC.prototype.getStats;
+
+          RTC.prototype.getStats = function riseSpoofStats(...args) {
+            const result = originalStats.apply(this, args);
+
+            if (result && typeof result.then === 'function') {
+              return result.then(patchStats);
+            }
+
+            return patchStats(result);
+          };
+
+          spoofUndo.push(() => {
+            RTC.prototype.getStats = originalStats;
+          });
+        }
+      } catch {
+
+      }
+    }
+
+    function revertSpoof() {
+      if (!spoofOn) {
+        return;
+      }
+
+      spoofOn = false;
+
+      for (let index = spoofUndo.length - 1; index >= 0; index -= 1) {
+        try {
+          spoofUndo[index]();
+        } catch {
+
+        }
+      }
+
+      spoofUndo = [];
+    }
 
     function xze() {
       try {
@@ -655,11 +845,16 @@
         restoreFunnyAI();
       }
 
-      if (!enabled) {
+      if (enabled) {
+        applySpoof();
+      } else {
+        revertSpoof();
         restoreFunnyAI();
         lastCage.clear();
         publishTestState();
-      } else if (!jailCellEnabled) {
+      }
+
+      if (enabled && !jailCellEnabled) {
         lastCage.clear();
       }
 
