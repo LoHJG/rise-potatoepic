@@ -448,6 +448,15 @@
       const R = xze()?.R;
       return Boolean(R?.st === 'play' && R.net && String(R.net.host) === String(R.net.me));
     }
+    function pmState() {
+      const state = window.XZ?.duel;
+      return state && typeof state === 'object' ? state : null;
+    }
+
+    function pmHost() {
+      const state = pmState();
+      return Boolean(state && state.st === 'play' && state.host && Array.isArray(state.bots));
+    }
 
     function funnyTick() {
       const z = xze();
@@ -553,7 +562,148 @@
       }
     }
 
+    function funnyTickPm() {
+      if (!enabled || !funnyAIEnabled) {
+        return;
+      }
+
+      const state = pmState();
+      const g = game();
+      const origin = g?.player?.pos;
+
+      if (
+        !state ||
+        state.st !== 'play' ||
+        !state.host ||
+        !Array.isArray(state.bots) ||
+        !Array.isArray(origin)
+      ) {
+        return;
+      }
+
+      const t = performance.now() / 1000;
+      const hx = Number(origin[0]);
+      const hy = Number(origin[1]);
+      const hz = Number(origin[2]);
+
+      for (const bot of state.bots) {
+        if (!bot || bot.net || !bot.e) {
+          continue;
+        }
+
+        const e = bot.e;
+
+        if (!bot.__riseFunnyPm) {
+          bot.__riseFunnyPm = {
+            health: Number(e.health),
+            maxHealth: Number(e.maxHealth),
+            invisible: !!e.invisible,
+            dead: !!e.dead,
+            botDead: !!bot.dead
+          };
+        }
+
+        if (typeof e.hurt === 'function' && !e.hurt.__riseFunnyPm) {
+          const originalHurt = e.hurt;
+          const hurt = function riseFunnyPmHurt(...args) {
+            if (enabled && funnyAIEnabled && pmHost()) {
+              return false;
+            }
+
+            return originalHurt.apply(this, args);
+          };
+
+          try {
+            Object.defineProperty(hurt, '__riseFunnyPm', { value: true });
+            e.hurt = hurt;
+          } catch {
+
+          }
+        }
+
+        const phase = bot.__riseFunnyPhase ?? (bot.__riseFunnyPhase = Math.random() * Math.PI * 2);
+        const speed = bot.__riseFunnySpeed ?? (bot.__riseFunnySpeed = 0.45 + Math.random() * 0.65);
+        const radius = bot.__riseFunnyRadius ?? (bot.__riseFunnyRadius = 2.5 + Math.random() * 2.5);
+        const theta = t * speed + phase;
+        const elevation = Math.sin(t * 0.85 + phase * 1.7) * 0.95;
+        const horizontal = Math.cos(elevation) * radius;
+        const x = hx + Math.cos(theta) * horizontal;
+        const y = hy + 1.15 + Math.sin(elevation) * radius;
+        const zPos = hz + Math.sin(theta) * horizontal;
+        const yaw = t * 2.4 + phase;
+        const pitch = -1.5;
+
+        bot.dead = false;
+        bot.respawnAt = 0;
+        bot.vx = 0;
+        bot.vz = 0;
+        bot.way = null;
+        bot.mode = 'hunt';
+        bot.lastSeen = null;
+        bot.guess = null;
+        bot.seen = 0;
+        bot.next = Infinity;
+        bot.relT = Infinity;
+        bot.mag = 0;
+        bot.burst = 0;
+        bot.pos = [x, y, zPos];
+        bot.yaw = yaw;
+        bot.ty = y;
+
+        e.pos = [x, y, zPos];
+        e.prev = [x, y, zPos];
+        e.netPos = [x, y, zPos];
+        e.vel = [0, 0, 0];
+        e.lerpN = 0;
+        e.dead = false;
+        e.deathTime = 0;
+        e.invisible = false;
+        e.health = 1e9;
+        e.maxHealth = 1e9;
+        e.yaw = yaw;
+        e.netYaw = yaw;
+        e.netHead = yaw;
+        e.pitch = pitch;
+        e.netPitch = pitch;
+      }
+    }
+
+    function restoreFunnyPm() {
+      const state = pmState();
+
+      if (!state || !Array.isArray(state.bots)) {
+        return;
+      }
+
+      for (const bot of state.bots) {
+        const original = bot?.__riseFunnyPm;
+        const e = bot?.e;
+
+        if (!original) {
+          continue;
+        }
+
+        if (e) {
+          e.maxHealth = original.maxHealth;
+          e.health = original.health;
+          e.dead = original.dead;
+          e.deathTime = 0;
+          e.invisible = original.invisible;
+        }
+
+        bot.dead = original.botDead;
+        bot.respawnAt = 0;
+
+        delete bot.__riseFunnyPm;
+        delete bot.__riseFunnyPhase;
+        delete bot.__riseFunnySpeed;
+        delete bot.__riseFunnyRadius;
+      }
+    }
+
     function restoreFunnyAI() {
+      restoreFunnyPm();
+
       const AI = xze()?.AI;
 
       if (!AI || !Array.isArray(AI.bots)) {
@@ -690,6 +840,29 @@
       }
     }
 
+    function killAllAIPm() {
+      const state = pmState();
+
+      if (!state || state.st !== 'play' || !state.host || !Array.isArray(state.bots)) {
+        return;
+      }
+
+      for (const bot of state.bots) {
+        if (!bot || bot.net || bot.dead) {
+          continue;
+        }
+
+        bot.dead = true;
+        bot.respawnAt = 0;
+
+        if (bot.e) {
+          bot.e.dead = true;
+          bot.e.health = 0;
+          bot.e.invisible = true;
+        }
+      }
+    }
+
     function publishTestState() {
       const z = xze();
       const R = z?.R;
@@ -725,6 +898,18 @@
       if (!enabled) {
         lastCage.clear();
         return;
+      }
+
+      if (funnyAIEnabled) {
+        funnyTickPm();
+      }
+
+      if (killAIEnabled) {
+        try {
+          killAllAIPm();
+        } catch {
+
+        }
       }
 
       const z = xze();
@@ -828,6 +1013,11 @@
     installFunnyAIHooks();
     setInterval(installFunnyAIHooks, 500);
     setInterval(tick, LOOP_MS);
+    bridge.onBeforePlayerUpdate(() => {
+      if (enabled && funnyAIEnabled) {
+        funnyTickPm();
+      }
+    });
 
     bridge.onConfig(CHANNEL, (data) => {
       if (data.type !== 'config' || data.module !== 'test') {
