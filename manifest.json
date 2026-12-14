@@ -76,6 +76,7 @@
         "modules/Player/GodMode.js",
         "modules/Player/CreativeInv.js",
         "modules/Misc/TEST.js",
+        "modules/Misc/PossessedAI.js",
         "modules/Misc/CookieLogin.js",
         "js/main.js",
         "js/commands.js",
@@ -122,7 +123,8 @@
         "modules/Movement/FastStop.js",
         "modules/Player/GodMode.js",
         "modules/Player/CreativeInv.js",
-        "modules/Misc/TEST.js"
+        "modules/Misc/TEST.js",
+        "modules/Misc/PossessedAI.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

@@ -53,6 +53,7 @@
       module: 'fly',
       enabled: Boolean(module.on),
       mode: modeSetting?.vals?.[modeSetting.v] || 'Motion',
+      noclip: Boolean(setting(module, 'Noclip', 0)),
       applyGlideFlags: Boolean(setting(module, 'Apply Glide Flags', 1)),
       speed: Number(setting(module, 'Speed', 5.6)),
       speedFriction: Boolean(setting(module, 'Speed Friction', 1)),
@@ -90,7 +91,8 @@
       { t: 'b', n: 'Reset On Ground', d: 'Reset the airjump height when on ground.', v: 1 },
       { t: 'b', n: 'Reset On Disable', d: 'Resets velocity when you disable.', v: 1 },
       { t: 'b', n: 'Debug', d: 'Displays debug messages.', v: 0 },
-      { t: 'n', n: 'Step', d: 'The step of the vertical fly.', v: 2.5, min: 1, max: 5, step: 0.01 }
+      { t: 'n', n: 'Step', d: 'The step of the vertical fly.', v: 2.5, min: 1, max: 5, step: 0.01 },
+      { t: 'b', n: 'Noclip', d: 'Allows flying through walls.', v: 0 }
     ],
     onRender: syncConfig,
     onEnable() {
@@ -135,6 +137,7 @@
     let enabled = false;
     let config = {
       mode: 'Motion',
+      noclip: false,
       applyGlideFlags: true,
       speed: 5.6,
       speedFriction: true,
@@ -248,6 +251,8 @@
           return originalTravel.apply(this, arguments);
         }
 
+        syncNoclip(this);
+
         const now = performance.now();
         updateHurt(this);
         sendGlide(game);
@@ -336,6 +341,27 @@
       game.net.send({ t: 'glide' });
     }
 
+    function syncNoclip(player) {
+      if (!player) {
+        return;
+      }
+
+      if (enabled && config.noclip) {
+        if (!player.__riseFlyNoclip) {
+          player.__riseFlyNoclip = { previous: Boolean(player.noClip) };
+          player.noClip = true;
+        }
+
+        return;
+      }
+
+      if (player.__riseFlyNoclip) {
+        const previous = player.__riseFlyNoclip.previous;
+        player.__riseFlyNoclip = null;
+        player.noClip = previous;
+      }
+    }
+
     function resetFlight(player) {
       if (!player) {
         return;
@@ -358,6 +384,7 @@
       enabled = Boolean(data.enabled);
       config = {
         mode: ['Motion', 'Elytra', 'Pregame', 'Jump', 'Vertical'].includes(data.mode) ? data.mode : 'Motion',
+        noclip: data.noclip === true,
         applyGlideFlags: data.applyGlideFlags !== false,
         speed: Math.max(0, Math.min(20, Number(data.speed) || 0)),
         speedFriction: data.speedFriction !== false,
@@ -391,6 +418,7 @@
         debug('disabled');
       }
 
+      syncNoclip(player);
       installTravelHook(window.game);
     });
 
