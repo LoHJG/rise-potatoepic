@@ -1724,6 +1724,40 @@
     }
   });
 
+  let vlEnabled = true;
+  let vlCount = 0;
+  const vlSeen = new WeakSet();
+
+  function noteVl(event) {
+    try {
+      if (!vlEnabled) return;
+
+      if (event && typeof event === 'object') {
+        if (vlSeen.has(event)) return;
+        vlSeen.add(event);
+      }
+
+      vlCount += 1;
+
+      const ui = game?.ui;
+
+      if (ui && Array.isArray(ui.chat)) {
+        ui.chat.push({
+          t: performance.now(),
+          text: '[Rise] failed VL x' + vlCount,
+          color: '#FFFFFF'
+        });
+      }
+    } catch {
+
+    }
+  }
+
+  onConfig('rise-vltracker', (data) => {
+    if (data && data.type === 'config') {
+      vlEnabled = Boolean(data.enabled);
+    }
+  });
   function installAntiCheatSink() {
     if (typeof WebSocket !== 'function' || WebSocket.__riseIcSink) {
       return;
@@ -1941,6 +1975,8 @@
                 return handler.call(this, event);
               }
 
+              noteVl(event);
+
               return withCleanFindings(handler, this, event);
             });
           }
@@ -1957,6 +1993,11 @@
         liveSockets.add(socket);
         socket.addEventListener('close', () => liveSockets.delete(socket));
         socket.addEventListener('error', () => liveSockets.delete(socket));
+        socket.addEventListener('message', (event) => {
+          if (isIcqEvent(event)) {
+            noteVl(event);
+          }
+        });
       } catch {
 
       }
