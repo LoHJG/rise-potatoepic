@@ -1028,7 +1028,7 @@
       const renderer = game?.renderer;
       const vp = renderer && renderer.vp ? Array.from(renderer.vp) : null;
 
-      if (game?.state === 'play' && !(game.ui?.screen && game.ui.screen.riseBlank !== true)) {
+      if (game?.state === 'play' && !isMenuScreen(game.ui?.screen)) {
         const gh = getGH();
         const camera = gh?.debug?.gfx?.camera;
         const player = gh?.debug?.player;
@@ -1383,7 +1383,23 @@
   }
 
   function isMenuScreen(screen) {
-    return Boolean(screen) && !screen.riseBlank;
+    if (!screen) {
+      return false;
+    }
+
+    if (screen.riseBlank) {
+      return false;
+    }
+
+    if (screen.isChat === true) {
+      return false;
+    }
+
+    if (screen.constructor && /ChatScreen$/.test(String(screen.constructor.name))) {
+      return false;
+    }
+
+    return true;
   }
 
   let cursorSession = null;

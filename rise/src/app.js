@@ -1618,6 +1618,7 @@ canvas.addEventListener("mouseup", () => {
 });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("wheel", (e) => {
+  st.wheelDelta = (st.wheelDelta || 0) + (e.deltaY < 0 ? 1 : -1);
   if (!st.open) return;
   const nwx = performance.now();
   if (nwx - st.wl < 50) return;
@@ -1723,6 +1724,7 @@ const hud = createInterface({
   haloR: (x, y, w, h, sig, rad, c) => TDR(x, y, w, h, sig, rad, c),
   listHalo: (rects, sig) => listHalo(rects, sig),
   frost: (x, y, w, h, r, c) => collectFrost(x, y, w, h, r, c),
+  wheel: () => { const v = st.wheelDelta || 0; st.wheelDelta = 0; return v; },
   xyz: () => XYZ,
   seed: () => SEED,
   inGame: () => inGameScreen(),

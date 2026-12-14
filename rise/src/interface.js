@@ -702,6 +702,292 @@ export function createInterface(H) {
 
     H.restore();
   }
+  function chatEase(t, kind) {
+    if (kind === 'expo') {
+      return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+    }
+
+    if (kind === 'inExpo') {
+      return t <= 0 ? 0 : Math.pow(2, 10 * t - 10);
+    }
+
+    if (kind === 'elastic') {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+
+      return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * 2.0943951023931953) * 0.5 + 1;
+    }
+
+    return t;
+  }
+
+  function riseAnim(kind, duration) {
+    return { kind, duration, start: 0, from: 0, to: 0, value: 0, ready: false };
+  }
+
+  function riseQ(anim, target, now) {
+    if (!anim.ready || anim.to !== target) {
+      anim.ready = true;
+      anim.to = target;
+      anim.from = anim.value;
+      anim.start = now;
+    }
+
+    const t = (now - anim.start) / anim.duration;
+
+    if (t >= 1) {
+      anim.value = target;
+      return anim.value;
+    }
+
+    anim.value = anim.from + (target - anim.from) * chatEase(Math.max(0, t), anim.kind);
+
+    return anim.value;
+  }
+
+  const MCFS = MCF.s;
+  const MCFH = MCF.h;
+  const chatAnim = {
+    height: riseAnim('expo', 500),
+    scroll: riseAnim('expo', 500),
+    open: riseAnim('elastic', 850),
+    alpha: riseAnim('linear', 400)
+  };
+  const chatState = { lastLineCount: 0, visibleLines: 0, timer: 0, at: 0 };
+  const chatScroll = { target: 0, value: 0, span: 25, sampled: 0, pending: 0 };
+  const CHAT_WORDS = ['billionaire2', 'billionaire', 'vantage'];
+  const lerpC = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  const chatShadow = (c) => [c[0] >> 2, c[1] >> 2, c[2] >> 2];
+
+  function chatGradient(str, x, y, size) {
+    const c = themeC();
+    const a = c[0];
+    const b = c[1] || c[0];
+    const now = performance.now();
+    const n = str.length;
+    let cx = x;
+
+    for (let i = 0; i < n; i += 1) {
+      const f = (Math.sin(now * 0.005 + (i / n) * Math.PI * 2) + 1) * 0.5;
+      const rgb = lerpC(a, b, f);
+
+      H.TD(str[i], cx + 1, y + 1, size, col(chatShadow(rgb)), FT.P);
+      H.TD(str[i], cx, y, size, col(rgb), FT.P);
+      cx += H.tw(str[i], size, FT.P);
+    }
+
+    return cx - x;
+  }
+
+  function chatLine(text, color, x, y, size, clientPrefix) {
+    let body = String(text);
+    let tx = x;
+    const prefix = body.startsWith(clientPrefix) ? clientPrefix : body.startsWith('[Rise] ') ? '[Rise] ' : '';
+
+    if (prefix) {
+      tx += chatGradient(prefix, tx, y, size);
+      body = body.slice(prefix.length);
+    }
+
+    if (!body) return;
+
+    H.TD(body, tx + 1, y + 1, size, col(chatShadow(color)), FT.P);
+
+    const low = body.toLowerCase();
+    let hit = -1;
+    let word = null;
+
+    for (const w of CHAT_WORDS) {
+      const p = low.indexOf(w);
+
+      if (p !== -1) {
+        hit = p;
+        word = w;
+        break;
+      }
+    }
+
+    if (hit < 0) {
+      H.TD(body, tx, y, size, col(color), FT.P);
+      return;
+    }
+
+    const head = body.slice(0, hit);
+    const mid = body.slice(hit, hit + word.length);
+    const tail = body.slice(hit + word.length);
+
+    if (head) {
+      H.TD(head, tx, y, size, col(color), FT.P);
+      tx += H.tw(head, size, FT.P);
+    }
+
+    tx += chatGradient(mid, tx, y, size);
+
+    if (tail) H.TD(tail, tx, y, size, col(color), FT.P);
+  }
+
+  function chat() {
+    const store = HD().chat;
+    if (!store) return;
+
+    const now = performance.now();
+    const chatOpen = Boolean(store.open);
+    const riseMode = ((IF && gv(IF, 'informationType')) || 'Rise') === 'Rise';
+    const background = !!modVal('Chat', 'Background', 1);
+    const width = Math.min(320, Math.max(40, Number(modVal('Chat', 'Width', 320)) || 0));
+    const openHeight = Math.min(200, Math.max(0, Number(modVal('Chat', 'Open Height', 130)) || 0));
+    const maxClosedHeight = Math.min(500, Math.max(0, Number(modVal('Chat', 'Max Closed Height', 130)) || 0));
+    const speed = Math.min(5000, Math.max(0, Number(modVal('Chat', 'Message disappearance speed', 5000)) || 0));
+    const hideSource = !!modVal('Chat', 'Hide Player Source Messages', 0);
+    const lineHeight = MCFH;
+    const size = MCFS;
+    const clientPrefix = typeof store.prefix === 'string' && store.prefix ? store.prefix : '[Rise] ';
+    const round = Math.max(0, Number((IF && gv(IF, 'roundingRadius')) || 5));
+    const qd = 4.5;
+
+    let lines = Array.isArray(store.lines) ? store.lines.filter((line) => line && line.text) : [];
+
+    if (hideSource) lines = lines.filter((line) => !String(line.text).includes(':'));
+
+    const n = lines.length;
+    const cap = chatOpen ? openHeight : maxClosedHeight;
+    const room = Math.max(0, Math.floor(cap / lineHeight));
+    const stamp = Date.now();
+    const alive = !chatOpen && speed > 0 ? lines.filter((line) => !line.at || stamp - line.at <= speed) : lines;
+    const visible = chatOpen ? alive : alive.slice(Math.max(0, alive.length - room));
+    const shown = visible.length;
+    const f2 = Math.min(cap, lineHeight * Math.min(shown, room) + (shown === 0 ? 0 : 7));
+
+    if (n > chatState.lastLineCount) {
+      const added = n - chatState.lastLineCount;
+
+      chatAnim.scroll.value += added * lineHeight;
+      chatAnim.scroll.to = chatAnim.scroll.value;
+    }
+
+    chatState.lastLineCount = n;
+
+    const target = f2;
+    const height = riseQ(chatAnim.height, target, now);
+    const scrollAnim = riseQ(chatAnim.scroll, 0, now);
+    const x = qd;
+    const y = lay.Hh - 10 - 20 - height;
+
+    if (background && height > 0.5) {
+      if (riseMode) {
+        H.bloom(x + 1, y + 1, width - 2, height - 2, lay.bloom, round, C(0, 0, 0, 190 / 255));
+        frost(x, y, width, height, round);
+        H.R(x, y, width, height, SURFACE(), round);
+      } else {
+        H.R(x, y, width, height, C(0, 0, 0, 130 / 255), 0);
+      }
+    }
+
+    chatScroll.span = -lineHeight * shown + height - 6;
+
+    const notches = chatOpen && H.wheel ? Number(H.wheel()) || 0 : 0;
+
+    if (!chatOpen) {
+      chatScroll.target = 0;
+      chatScroll.pending = 0;
+    } else if (notches) {
+      chatScroll.pending += notches;
+    }
+
+    if (chatScroll.pending) {
+      const step = -chatScroll.pending * 60;
+
+      chatScroll.pending = 0;
+      chatScroll.sampled = now;
+      chatScroll.target = Math.min(Math.max(chatScroll.target + step, chatScroll.span - 30), 30);
+    } else if (now - chatScroll.sampled >= 50) {
+      chatScroll.sampled = now;
+      chatScroll.target = Math.min(Math.max(chatScroll.target, chatScroll.span), 0);
+    }
+
+    const elapsed = Math.max(0, now - chatState.at);
+
+    chatState.at = now;
+    chatScroll.value = chatScroll.target + (chatScroll.value - chatScroll.target) * Math.pow(0.99, elapsed);
+
+    if (shown > 0 && height > 0) {
+      H.clip(x, y, width, height);
+
+      let ty = y + height - 1.5 + scrollAnim - chatScroll.value;
+
+      for (let index = shown - 1; index >= 0; index -= 1) {
+        ty -= lineHeight;
+
+        if (ty + lineHeight < y - lineHeight + (chatOpen ? 0 : 6) || ty > y + height) continue;
+
+        const line = visible[index];
+
+        chatLine(line.text, Array.isArray(line.color) ? line.color : [255, 255, 255], x + 5, ty, size, clientPrefix);
+      }
+
+      H.unclip();
+    }
+
+    if (background && height > 10) {
+      const sp = height - 10;
+      const tf = chatScroll.span;
+      const te = chatScroll.value;
+
+      if (Math.abs(tf) > 0.001 && Math.abs(tf - sp) > 0.001) {
+        const d0 = (tf - te) / tf;
+        const d1 = sp - (tf / (tf - sp)) * sp;
+
+        if (d1 < sp) {
+          H.R(x + width - 5, y + 5 + sp * d0 - d1 * d0, 1, d1, C(255, 255, 255, 60 / 255), 0.5);
+        }
+      }
+    }
+
+    chatAnim.open.duration = chatOpen ? (riseMode ? 850 : 0) : riseMode ? 300 : 0;
+    chatAnim.open.kind = chatOpen ? 'elastic' : 'inExpo';
+
+    const openValue = riseQ(chatAnim.open, chatOpen ? 1 : 0, now);
+    const alpha = riseQ(chatAnim.alpha, chatOpen ? 1 : 0, now);
+
+    if (openValue <= 0) return;
+
+    const alphaByte = Math.min(255, Math.max(0, alpha * 255));
+    const scale = openValue > 1 ? 1 + (openValue - 1) * 0.4 : openValue;
+    const boxH = MCFH + 7.5;
+    const boxY0 = lay.Hh - qd - LH(20) - 3;
+    const centerX = qd + width / 2;
+    const centerY = boxY0 + boxH / 2;
+    const boxW = width * scale;
+    const boxHs = boxH * scale;
+    const boxX = centerX - boxW / 2;
+    const boxY = centerY - boxHs / 2;
+    const surfaceA = Math.min(alphaByte, 110) / 255;
+
+    if (riseMode) {
+      H.bloom(boxX, boxY, boxW, boxHs, lay.bloom, round, C(0, 0, 0, 190 / 255));
+      frost(boxX, boxY, boxW, boxHs, round);
+      H.R(boxX, boxY, boxW, boxHs, C(0, 0, 0, surfaceA), round);
+    } else {
+      H.R(boxX, boxY, boxW, boxHs, C(0, 0, 0, Math.min(alphaByte, 130) / 255), 0);
+    }
+
+    if (!chatOpen) return;
+
+    const text = String(store.input || '');
+    const textX = centerX + (qd + 5 - centerX) * scale;
+    const textY = centerY + (lay.Hh - MCFH - qd - centerY) * scale;
+
+    if (text) {
+      H.TD(text, textX, textY, MCFS * scale, col([255, 255, 255], alphaByte / 255), FT.P);
+    }
+
+    const caretA = alphaByte === 0 ? 0 : ((Math.sin(now / 150) + 1) / 2);
+
+    const caretX = textX + (text ? (H.tw(text, MCFS * scale, FT.P) - 1) * scale : 0);
+
+    H.TD('|', caretX, textY - scale, 18 * scale, col([255, 255, 255], caretA), FT.P);
+  }
   function draw() {
     if (!IF || !IF._on) return;
     
@@ -711,6 +997,7 @@ export function createInterface(H) {
     else if (lay.mode === "Wurst") wurst();
     else if (lay.mode === "Classic") classic();
     else creida();
+    if (modOn("Chat")) chat();
     H.restore();
     extras();
   }

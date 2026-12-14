@@ -10,12 +10,36 @@
 
   const seen = new WeakSet();
 
+  function typing() {
+    try {
+      const active = document.activeElement;
+
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+        return true;
+      }
+
+      const screen = window.game?.ui?.screen;
+
+      if (screen && (screen.isChat === true || /ChatScreen$/.test(String(screen.constructor?.name || '')))) {
+        return true;
+      }
+    } catch {
+
+    }
+
+    return false;
+  }
+
   function forward(event) {
     if (seen.has(event)) {
       return;
     }
 
     seen.add(event);
+
+    if (typing()) {
+      return;
+    }
 
     if (event.key === 'Escape') {
       if (event.repeat) {

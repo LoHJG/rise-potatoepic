@@ -543,7 +543,9 @@
       const screen = window.game?.ui?.screen;
 
       if (screen && screen.riseBlank !== true) {
-        return;
+        if (screen.isChat !== true && !/ChatScreen$/.test(String(screen.constructor?.name || ''))) {
+          return;
+        }
       }
 
       const gh = bridge.getGH();
