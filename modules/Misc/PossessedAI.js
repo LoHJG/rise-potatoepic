@@ -44,10 +44,15 @@
     }
 
     const now = performance.now();
+    const renameSetting = module.settings.find((entry) => entry.n === 'Rename');
+    const nameSetting = module.settings.find((entry) => entry.n === 'Name');
+    const renameName = String(nameSetting && nameSetting.v != null ? nameSetting.v : '').trim() || BOT_NAME;
     const config = {
       channel: CHANNEL,
       type: 'config',
-      enabled: Boolean(module.on)
+      enabled: Boolean(module.on),
+      rename: Boolean(renameSetting ? renameSetting.v : 0),
+      renameName
     };
     const key = JSON.stringify(config);
 
@@ -73,7 +78,10 @@
     cat: 'Misc',
     nm: { l: 'possessedai', ls: 'possessedai', n: 'PossessedAI', ns: 'PossessedAI' },
     disp: '',
-    settings: [],
+    settings: [
+      { t: 'b', n: 'Rename', d: 'Renames the possessed bot.', v: 1 },
+      { t: 's', n: 'Name', d: 'The name to rename the possessed bot to.', v: '土豆味小哲', e: "!V('Rename')" }
+    ],
     defaultOn: false,
     onRender: () => syncConfig(),
     onEnable() {
@@ -170,6 +178,8 @@
     let bombEngine = null;
     let bombRulesHooked = false;
     let rosterKey = '';
+    let renameOn = true;
+    let renameName = BOT_NAME;
 
     let gameTickHooked = false;
     const pinned = new Set();
@@ -544,14 +554,38 @@
       return names;
     }
 
-    function scrubNames(value, names) {
+    function creditName() {
+      if (renameOn) {
+        return renameName;
+      }
+
+      if (possessed && typeof possessed.name === 'string' && possessed.name) {
+        return possessed.name;
+      }
+
+      const state = duelState();
+
+      if (state && Array.isArray(state.bots)) {
+        const team = teamOf(state);
+
+        for (const bot of state.bots) {
+          if (bot && !bot.net && typeof bot.name === 'string' && bot.name && bot.team === team) {
+            return bot.name;
+          }
+        }
+      }
+
+      return null;
+    }
+
+    function scrubNames(value, names, target) {
       if (typeof value === 'string') {
-        return names.has(value) ? BOT_NAME : value;
+        return names.has(value) ? target : value;
       }
 
       if (Array.isArray(value)) {
         for (let index = 0; index < value.length; index += 1) {
-          value[index] = scrubNames(value[index], names);
+          value[index] = scrubNames(value[index], names, target);
         }
 
         return value;
@@ -562,15 +596,15 @@
       }
 
       for (const key of Object.keys(value)) {
-        if (names.has(key) && !(BOT_NAME in value)) {
+        if (names.has(key) && !(target in value)) {
           const entry = value[key];
           delete value[key];
-          value[BOT_NAME] = entry;
+          value[target] = entry;
         }
       }
 
       for (const key of Object.keys(value)) {
-        value[key] = scrubNames(value[key], names);
+        value[key] = scrubNames(value[key], names, target);
       }
 
       return value;
@@ -604,12 +638,14 @@
 
         let changed = false;
 
-        if (possessed) {
+        const target = creditName();
+
+        if (target) {
           const names = ownNames();
 
           if (names.size) {
             const before = JSON.stringify(message);
-            scrubNames(message, names);
+            scrubNames(message, names, target);
 
             if (JSON.stringify(message) !== before) {
               changed = true;
@@ -1130,15 +1166,19 @@
     }
 
     function nameBot(bot) {
+      if (!renameOn) {
+        return;
+      }
+
       try {
-        if (bot.name !== BOT_NAME && !bot.__risePossOriginalName) {
+        if (bot.name !== renameName && !bot.__risePossOriginalName) {
           bot.__risePossOriginalName = bot.name;
         }
 
-        bot.name = BOT_NAME;
+        bot.name = renameName;
 
         if (bot.e) {
-          bot.e.name = BOT_NAME;
+          bot.e.name = renameName;
         }
       } catch {
 
@@ -1151,15 +1191,11 @@
       }
 
       for (const bot of state.bots) {
-        if (!bot || bot === keep || bot.name !== BOT_NAME) {
+        if (!bot || bot === keep || !bot.__risePossOriginalName || bot.name === bot.__risePossOriginalName) {
           continue;
         }
 
         const original = bot.__risePossOriginalName;
-
-        if (!original) {
-          continue;
-        }
 
         try {
           bot.name = original;
@@ -1272,11 +1308,28 @@
 
         engine.kill = function risePossKill(seat, event) {
           try {
-            if (enabled && event && typeof event === 'object') {
-              const names = ownNames();
+            if (enabled && event && typeof event === 'object' && typeof event.kn === 'string' && ownNames().has(event.kn)) {
+              const target = creditName();
 
-              if (typeof event.kn === 'string' && names.has(event.kn)) {
-                event = Object.assign({}, event, { kn: BOT_NAME });
+              if (!target) {
+                return undefined;
+              }
+
+              event = Object.assign({}, event, { kn: target });
+
+              let present = false;
+
+              try {
+                const G = this && this.G;
+                const P = G && G.P;
+                present = Boolean(P && typeof P.has === 'function' && P.has(String(target).slice(0, 24)));
+              } catch {
+
+              }
+
+              if (!present) {
+                rosterKey = '';
+                syncBombRoster(duelState());
               }
             }
           } catch {
@@ -1335,12 +1388,14 @@
 
         engine.hit = function risePossHit(seat, event, arg) {
           try {
-            if (enabled && event && typeof event === 'object' && event.bot && typeof event.by === 'string') {
-              const names = ownNames();
+            if (enabled && event && typeof event === 'object' && event.bot && typeof event.by === 'string' && ownNames().has(event.by)) {
+              const target = creditName();
 
-              if (names.has(event.by)) {
-                event = Object.assign({}, event, { by: BOT_NAME });
+              if (!target) {
+                return undefined;
               }
+
+              event = Object.assign({}, event, { by: target });
             }
           } catch {
 
@@ -1598,7 +1653,12 @@
         return;
       }
 
-      revertBotNames(state, bot);
+      if (renameOn) {
+        revertBotNames(state, bot);
+      } else {
+        revertBotNames(state, null);
+      }
+
       possessed = bot;
       nameBot(bot);
       syncBombRoster(state);
@@ -1624,6 +1684,30 @@
     bridge.onConfig(CHANNEL, (data) => {
       if (!data || data.type !== 'config') {
         return;
+      }
+
+      const nextName = typeof data.renameName === 'string' && data.renameName.trim() ? data.renameName.trim().slice(0, 24) : BOT_NAME;
+
+      if (nextName !== renameName) {
+        renameName = nextName;
+        revertBotNames(duelState(), null);
+
+        if (enabled) {
+          possessTick();
+        }
+      }
+
+      const nextRename = data.rename !== false;
+
+      if (nextRename !== renameOn) {
+        renameOn = nextRename;
+
+        if (!renameOn) {
+          revertBotNames(duelState(), null);
+          syncBombRoster(duelState());
+        } else if (enabled) {
+          possessTick();
+        }
       }
 
       const next = Boolean(data.enabled);

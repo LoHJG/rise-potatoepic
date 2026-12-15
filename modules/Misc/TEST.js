@@ -42,6 +42,7 @@
     const killAI = Boolean(module.settings.find((setting) => setting.n === 'Kill AI')?.v ?? 1);
     const jailCell = Boolean(module.settings.find((setting) => setting.n === 'Jail cell')?.v ?? 1);
     const funnyAI = Boolean(module.settings.find((setting) => setting.n === 'Funny AI')?.v ?? 0);
+    const summonAI = Boolean(module.settings.find((setting) => setting.n === 'Summon AI')?.v ?? 0);
     const now = performance.now();
     const config = {
       channel: CHANNEL,
@@ -51,7 +52,8 @@
       range,
       killAI,
       jailCell,
-      funnyAI
+      funnyAI,
+      summonAI
     };
     const key = JSON.stringify(config);
 
@@ -104,6 +106,12 @@
         min: 1,
         max: 1000,
         step: 1
+      },
+      {
+        t: 'b',
+        n: 'Summon AI',
+        d: 'Spawns 15 extra AI bots for both teams while hosting.',
+        v: 0
       }
     ],
     onRender: () => syncConfig(),
@@ -142,6 +150,7 @@
     let killAIEnabled = true;
     let jailCellEnabled = true;
     let funnyAIEnabled = false;
+    let summonAIEnabled = false;
     let spoofOn = false;
     let spoofUndo = [];
     const lastCage = new Map();
@@ -863,6 +872,335 @@
       }
     }
 
+    const SUMMON_COUNT = 10;
+    const suppressedEnemies = [];
+
+    function removeSummoned() {
+      const state = pmState();
+      const g = game();
+
+      if (!state || !Array.isArray(state.bots)) {
+        return;
+      }
+
+      for (let index = state.bots.length - 1; index >= 0; index -= 1) {
+        const bot = state.bots[index];
+
+        if (!bot || !bot.__riseSummoned) {
+          continue;
+        }
+
+        state.bots.splice(index, 1);
+
+        const e = bot.e;
+
+        if (e) {
+          try {
+            e.dead = true;
+            e.health = 0;
+            e.invisible = true;
+          } catch {
+
+          }
+
+          const entityIndex = Array.isArray(g?.entities) ? g.entities.indexOf(e) : -1;
+
+          if (entityIndex !== -1) {
+            g.entities.splice(entityIndex, 1);
+          }
+        }
+      }
+
+      while (suppressedEnemies.length) {
+        const entry = suppressedEnemies.pop();
+        const bot = entry && entry.bot;
+        const e = bot && bot.e;
+
+        if (!bot) {
+          continue;
+        }
+
+        bot.dead = false;
+
+        if (e) {
+          try {
+            e.dead = false;
+            e.health = 20;
+            e.invisible = false;
+          } catch {
+
+          }
+
+          if (Array.isArray(g?.entities) && g.entities.indexOf(e) === -1) {
+            g.entities.push(e);
+          }
+        }
+
+        if (state.bots.indexOf(bot) === -1) {
+          state.bots.push(bot);
+        }
+      }
+    }
+
+    const SUMMON_POOL = ['企鹅小队长', '土豆泥', '薯条侠', '烤土豆', '马铃薯', '土豆丝', '小薯饼', '大胃企鹅', '炸薯球', '芝士焗薯'];
+
+    function summonNames(taken, count) {
+      const pool = SUMMON_POOL.slice();
+
+      for (let index = pool.length - 1; index > 0; index -= 1) {
+        const pick = Math.floor(Math.random() * (index + 1));
+        const swap = pool[index];
+        pool[index] = pool[pick];
+        pool[pick] = swap;
+      }
+
+      const names = [];
+
+      for (const base of pool) {
+        if (names.length >= count) {
+          break;
+        }
+
+        const name = 'AI · ' + base;
+
+        if (taken.has(name)) {
+          continue;
+        }
+
+        taken.add(name);
+        names.push(name);
+      }
+
+      return names;
+    }
+    function summonPos(g, base, index) {
+      const column = index % 5;
+      const row = Math.floor(index / 5);
+      const x = Number(base[0]) + (column - 2) * 1.4;
+      const z = Number(base[2]) + (row - 1) * 1.4;
+      const floorY = Math.floor(Number(base[1]));
+      let y = Number(base[1]);
+
+      for (let step = 0; step < 10; step += 1) {
+        const candidate = floorY + step;
+
+        if (isAirBlock(g, Math.floor(x), candidate, Math.floor(z)) && isAirBlock(g, Math.floor(x), candidate + 1, Math.floor(z))) {
+          y = candidate;
+          break;
+        }
+      }
+
+      return [x, y, z, 0];
+    }
+
+    function summonedHurt(record, amount, opts) {
+      const state = pmState();
+      const g = game();
+      const e = record && record.e;
+
+      if (!state || !e || record.dead || !opts || !opts.bullet) {
+        return false;
+      }
+
+      const round = state.m;
+
+      if (!round || round.ph !== 'fight') {
+        return false;
+      }
+
+      if (record.team === 'h') {
+        return false;
+      }
+
+      let dmg = Number(amount) || 0;
+
+      if (!dmg) {
+        return false;
+      }
+
+      const bomb = window.XZ && window.XZ.bomb && window.XZ.bomb.H ? window.XZ.bomb.H : null;
+
+      try {
+        if (bomb && typeof bomb.on === 'function' && bomb.on() && typeof bomb.armor === 'function') {
+          dmg = bomb.armor(record.name, dmg, !(!opts.hit || opts.hit.part !== 'h'));
+        }
+      } catch {
+
+      }
+
+      try {
+        if (bomb && typeof bomb.dealt === 'function') {
+          const key = typeof bomb.meKey === 'function' ? bomb.meKey() : null;
+
+          if (key) {
+            bomb.dealt(key, record.name, Math.min(dmg, e.health));
+          }
+        }
+      } catch {
+
+      }
+
+      e.health = Math.max(0, e.health - dmg);
+      e.hurtTime = 10;
+      record.hitByMe = true;
+
+      if (g?.player && Array.isArray(g.player.pos)) {
+        const now = performance.now();
+        record.lastSeen = { pos: g.player.pos.slice(), t: now };
+        record.guess = g.player.pos.slice();
+        record.guessT = now + 1500;
+        record.seen = Math.max(record.seen || 0, 0.6 * (record.react || 400));
+      }
+
+      if (e.health <= 0) {
+        record.dead = true;
+        record.respawnAt = 0;
+        e.health = 0;
+        e.invisible = true;
+        e.dead = true;
+
+        try {
+          if (bomb && typeof bomb.feed === 'function') {
+            const me = (state.meInfo && state.meInfo.name) || (typeof window.XZ.acctName === 'function' ? window.XZ.acctName() : '') || '你';
+            bomb.feed({ kn: me, vn: record.name, k: 'ar', hs: false });
+          }
+        } catch {
+
+        }
+      }
+
+      return true;
+    }
+
+    function createSummoned(state, g, name, team, pos) {
+      const Ctor = typeof NetPlayer === 'function' ? NetPlayer : null;
+
+      if (!Ctor || !g || !Array.isArray(g.entities)) {
+        return null;
+      }
+
+      let e = null;
+
+      try {
+        e = new Ctor(g, pos[0], pos[1], pos[2], name);
+      } catch {
+        return null;
+      }
+
+      e.remote = true;
+      e.alwaysTick = true;
+      e.persistent = false;
+      e.netPos = pos.slice(0, 3);
+      e.lerpN = 0;
+
+      if (typeof netEntityTick === 'function') {
+        e.tick = netEntityTick;
+      }
+
+      e.netYaw = e.netHead = e.yaw = Number(pos[3]) || 0;
+      e.look = null;
+      e.maxHealth = 20;
+      e.health = 20;
+      e.xzDuel = true;
+      e.isSavedEntity = () => false;
+
+      if (team === 'h') {
+        e.xzMate = true;
+      }
+
+      const record = {
+        e,
+        name,
+        team,
+        at: pos.slice(0, 4),
+        pos: pos.slice(0, 3),
+        yaw: Number(pos[3]) || 0,
+        dead: false,
+        wp: null,
+        wpT: 0,
+        seen: 0,
+        next: 0,
+        react: 500,
+        strafe: 1,
+        __riseSummoned: true
+      };
+
+      e.hurt = function riseSummonedHurt(amount, opts) {
+        return summonedHurt(record, amount, opts);
+      };
+
+      g.entities.push(e);
+
+      return record;
+    }
+
+    function summonTick() {
+      const state = pmState();
+      const g = game();
+
+      if (!state || state.st !== 'play' || !state.host || !Array.isArray(state.bots) || !g?.player) {
+        return;
+      }
+
+      if (state.bots.some((bot) => bot && bot.__riseSummoned)) {
+        return;
+      }
+
+      const playerPos = g.player.pos;
+
+      if (!Array.isArray(playerPos)) {
+        return;
+      }
+
+      const myTeam = state.myTeam || (state.host ? 'h' : 'g');
+
+      for (let index = state.bots.length - 1; index >= 0; index -= 1) {
+        const bot = state.bots[index];
+
+        if (!bot || bot.net || bot.__riseSummoned || bot.team === myTeam) {
+          continue;
+        }
+
+        suppressedEnemies.push({ bot });
+        state.bots.splice(index, 1);
+        bot.dead = true;
+
+        if (bot.e) {
+          try {
+            bot.e.dead = true;
+            bot.e.health = 0;
+            bot.e.invisible = true;
+          } catch {
+
+          }
+
+          const entityIndex = Array.isArray(g.entities) ? g.entities.indexOf(bot.e) : -1;
+
+          if (entityIndex !== -1) {
+            g.entities.splice(entityIndex, 1);
+          }
+        }
+      }
+
+      const allies = state.bots.filter((bot) => bot && !bot.net && bot.team === myTeam).length;
+      const need = Math.max(0, SUMMON_COUNT - allies);
+
+      if (!need) {
+        return;
+      }
+
+      const taken = new Set(state.bots.filter((bot) => bot && bot.name).map((bot) => bot.name));
+      const names = summonNames(taken, need);
+
+      for (let index = 0; index < names.length; index += 1) {
+        const pos = summonPos(g, playerPos, index);
+        const record = createSummoned(state, g, names[index], myTeam, pos);
+
+        if (record) {
+          state.bots.push(record);
+        }
+      }
+    }
     function publishTestState() {
       const z = xze();
       const R = z?.R;
@@ -896,8 +1234,19 @@
       publishTestState();
 
       if (!enabled) {
+        removeSummoned();
         lastCage.clear();
         return;
+      }
+
+      if (!summonAIEnabled) {
+        removeSummoned();
+      } else {
+        try {
+          summonTick();
+        } catch {
+
+        }
       }
 
       if (funnyAIEnabled) {
@@ -1027,9 +1376,15 @@
       enabled = Boolean(data.enabled);
       range = Math.max(1, Math.min(1000, Math.round(Number(data.range) || DEFAULT_RANGE)));
       const wasFunny = funnyAIEnabled;
+      const wasSummon = summonAIEnabled;
       killAIEnabled = data.killAI !== false;
       jailCellEnabled = data.jailCell !== false;
       funnyAIEnabled = data.funnyAI === true;
+      summonAIEnabled = data.summonAI === true;
+
+      if (wasSummon && !summonAIEnabled) {
+        removeSummoned();
+      }
 
       if (wasFunny && !funnyAIEnabled) {
         restoreFunnyAI();
