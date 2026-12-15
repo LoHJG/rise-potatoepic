@@ -91,53 +91,6 @@
     }
   });
 
-  let testOn = false;
-  let possOn = false;
-  let testSince = 0;
-  let possSince = 0;
-
-  setInterval(() => {
-    const test = typeof getMod === 'function' ? getMod('TEST') : null;
-    const poss = typeof getMod === 'function' ? getMod('PossessedAI') : null;
-
-    if (!test || !poss) {
-      return;
-    }
-
-    const now = performance.now();
-    const testNow = Boolean(test.on);
-    const possNow = Boolean(poss.on);
-    const testNew = testNow && !testOn;
-    const possNew = possNow && !possOn;
-
-    if (testNew) {
-      testSince = now;
-    }
-
-    if (possNew) {
-      possSince = now;
-    }
-
-    testOn = testNow;
-    possOn = possNow;
-
-    if (testNow && possNow) {
-      if (possNew && !testNew) {
-        setModuleOn(test, false);
-        testOn = false;
-      } else if (testNew && !possNew) {
-        setModuleOn(poss, false);
-        possOn = false;
-      } else if (testSince <= possSince) {
-        setModuleOn(test, false);
-        testOn = false;
-      } else {
-        setModuleOn(poss, false);
-        possOn = false;
-      }
-    }
-  }, 50);
-
   setInterval(() => syncConfig(), 250);
 
   function bootGame() {
