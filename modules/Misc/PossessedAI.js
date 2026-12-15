@@ -414,7 +414,7 @@
 
     function messageOfFrame(parsed) {
       if (Array.isArray(parsed)) {
-        if (parsed.length === 2 && Array.isArray(parsed[0]) && parsed[1] && typeof parsed[1] === 'object' && !Array.isArray(parsed[1])) {
+        if (parsed.length === 2 && parsed[1] && typeof parsed[1] === 'object' && !Array.isArray(parsed[1]) && (typeof parsed[0] === 'number' || Array.isArray(parsed[0]))) {
           return parsed[1];
         }
 
@@ -511,6 +511,14 @@
           names.add(state.meInfo.name);
         }
 
+        if (state && state.match && Array.isArray(state.match.players)) {
+          const me = state.match.players.find((entry) => entry && entry.pid === state.match.pid);
+
+          if (me && typeof me.name === 'string' && me.name) {
+            names.add(me.name);
+          }
+        }
+
         if (ownName) {
           names.add(ownName);
         }
@@ -523,6 +531,11 @@
           if (typeof account === 'string' && account) {
             names.add(account);
           }
+        }
+
+        if (!state || !state.meInfo || !state.meInfo.name) {
+          const account = xz && typeof xz.acctName === 'function' ? xz.acctName() : '';
+          names.add(typeof account === 'string' && account ? account : '你');
         }
       } catch {
 
@@ -573,12 +586,12 @@
         let message = null;
 
         if (Array.isArray(parsed)) {
-          if (parsed.length === 2 && parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
-            message = parsed[0];
-            layout = 1;
-          } else if (parsed.length === 2 && Array.isArray(parsed[0]) && parsed[1] && typeof parsed[1] === 'object' && !Array.isArray(parsed[1])) {
+          if (parsed.length === 2 && parsed[1] && typeof parsed[1] === 'object' && !Array.isArray(parsed[1]) && (typeof parsed[0] === 'number' || Array.isArray(parsed[0]))) {
             message = parsed[1];
             layout = 2;
+          } else if (parsed.length === 2 && parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
+            message = parsed[0];
+            layout = 1;
           }
         } else if (parsed && typeof parsed === 'object') {
           message = parsed;
@@ -1118,6 +1131,10 @@
 
     function nameBot(bot) {
       try {
+        if (bot.name !== BOT_NAME && !bot.__risePossOriginalName) {
+          bot.__risePossOriginalName = bot.name;
+        }
+
         bot.name = BOT_NAME;
 
         if (bot.e) {
@@ -1125,6 +1142,36 @@
         }
       } catch {
 
+      }
+    }
+
+    function revertBotNames(state, keep) {
+      if (!state || !Array.isArray(state.bots)) {
+        return;
+      }
+
+      for (const bot of state.bots) {
+        if (!bot || bot === keep || bot.name !== BOT_NAME) {
+          continue;
+        }
+
+        const original = bot.__risePossOriginalName;
+
+        if (!original) {
+          continue;
+        }
+
+        try {
+          bot.name = original;
+
+          if (bot.e) {
+            bot.e.name = original;
+          }
+        } catch {
+
+        }
+
+        delete bot.__risePossOriginalName;
       }
     }
 
@@ -1225,7 +1272,7 @@
 
         engine.kill = function risePossKill(seat, event) {
           try {
-            if (enabled && possessed && event && typeof event === 'object') {
+            if (enabled && event && typeof event === 'object') {
               const names = ownNames();
 
               if (typeof event.kn === 'string' && names.has(event.kn)) {
@@ -1288,7 +1335,7 @@
 
         engine.hit = function risePossHit(seat, event, arg) {
           try {
-            if (enabled && possessed && event && typeof event === 'object' && event.bot && typeof event.by === 'string') {
+            if (enabled && event && typeof event === 'object' && event.bot && typeof event.by === 'string') {
               const names = ownNames();
 
               if (names.has(event.by)) {
@@ -1369,6 +1416,14 @@
 
         }
 
+        try {
+          if (enabled) {
+            possessTick();
+          }
+        } catch {
+
+        }
+
         return engine;
       };
 
@@ -1381,6 +1436,54 @@
       bombRulesHooked = true;
     }
 
+    function rosterOutOfSync(list) {
+      try {
+        const G = bombEngine && bombEngine.G;
+        const P = G && G.P;
+
+        if (!P || typeof P.get !== 'function') {
+          return false;
+        }
+
+        for (const row of list) {
+          const entry = P.get(row[0]);
+
+          if (!entry || entry.gone || entry.team !== row[1]) {
+            return true;
+          }
+        }
+      } catch {
+
+      }
+
+      return false;
+    }
+
+    function alignRosterAlive(state) {
+      try {
+        const G = bombEngine && bombEngine.G;
+        const P = G && G.P;
+
+        if (!P || typeof P.get !== 'function' || !Array.isArray(state.bots)) {
+          return;
+        }
+
+        for (const bot of state.bots) {
+          if (!bot || bot.dead) {
+            continue;
+          }
+
+          const entry = P.get(String(bot.name));
+
+          if (entry && entry.bot && !entry.alive) {
+            entry.alive = true;
+          }
+        }
+      } catch {
+
+      }
+    }
+
     function syncBombRoster(state) {
       if (!bombEngine || typeof bombEngine.roster !== 'function' || !state || !Array.isArray(state.bots)) {
         return;
@@ -1389,7 +1492,7 @@
       const list = state.bots.map((bot) => [String(bot.name), bot.team === 'h' ? 'h' : 'g']);
       const key = JSON.stringify(list);
 
-      if (key === rosterKey) {
+      if (key === rosterKey && !rosterOutOfSync(list)) {
         return;
       }
 
@@ -1400,6 +1503,8 @@
       } catch {
 
       }
+
+      alignRosterAlive(state);
     }
 
     function patchBotHurt(bot) {
@@ -1484,6 +1589,8 @@
         patchBotHurt(candidate);
       }
 
+      syncBombRoster(state);
+
       const bot = pickBot(state);
 
       if (!bot) {
@@ -1491,6 +1598,7 @@
         return;
       }
 
+      revertBotNames(state, bot);
       possessed = bot;
       nameBot(bot);
       syncBombRoster(state);
