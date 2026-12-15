@@ -43,6 +43,7 @@
     const jailCell = Boolean(module.settings.find((setting) => setting.n === 'Jail cell')?.v ?? 1);
     const funnyAI = Boolean(module.settings.find((setting) => setting.n === 'Funny AI')?.v ?? 0);
     const summonAI = Boolean(module.settings.find((setting) => setting.n === 'Summon AI')?.v ?? 0);
+    const godAI = Boolean(module.settings.find((setting) => setting.n === 'GodMode AI')?.v ?? 0);
     const now = performance.now();
     const config = {
       channel: CHANNEL,
@@ -53,7 +54,8 @@
       killAI,
       jailCell,
       funnyAI,
-      summonAI
+      summonAI,
+      godAI
     };
     const key = JSON.stringify(config);
 
@@ -112,6 +114,12 @@
         n: 'Summon AI',
         d: 'Spawns 15 extra AI bots for both teams while hosting.',
         v: 0
+      },
+      {
+        t: 'b',
+        n: 'GodMode AI',
+        d: 'Locks all friendly AI at full health.',
+        v: 0
       }
     ],
     onRender: () => syncConfig(),
@@ -151,6 +159,7 @@
     let jailCellEnabled = true;
     let funnyAIEnabled = false;
     let summonAIEnabled = false;
+    let godAIEnabled = false;
     let spoofOn = false;
     let spoofUndo = [];
     const lastCage = new Map();
@@ -1201,6 +1210,43 @@
         }
       }
     }
+    function godModeAI() {
+      const state = pmState();
+
+      if (!state || state.st !== 'play' || !Array.isArray(state.bots)) {
+        return;
+      }
+
+      const myTeam = state.myTeam || (state.host ? 'h' : 'g');
+
+      for (const bot of state.bots) {
+        if (!bot || bot.net || bot.team !== myTeam || !bot.e) {
+          continue;
+        }
+
+        const e = bot.e;
+        const max = Number.isFinite(e.maxHealth) && e.maxHealth > 0 ? e.maxHealth : 20;
+
+        if (e.health !== max) {
+          e.health = max;
+        }
+
+        if (bot.dead) {
+          bot.dead = false;
+          bot.respawnAt = 0;
+        }
+
+        if (e.dead) {
+          e.dead = false;
+          e.deathTime = 0;
+        }
+
+        if (e.invisible) {
+          e.invisible = false;
+        }
+      }
+    }
+
     function publishTestState() {
       const z = xze();
       const R = z?.R;
@@ -1244,6 +1290,14 @@
       } else {
         try {
           summonTick();
+        } catch {
+
+        }
+      }
+
+      if (godAIEnabled) {
+        try {
+          godModeAI();
         } catch {
 
         }
@@ -1366,6 +1420,14 @@
       if (enabled && funnyAIEnabled) {
         funnyTickPm();
       }
+
+      if (enabled && godAIEnabled) {
+        try {
+          godModeAI();
+        } catch {
+
+        }
+      }
     });
 
     bridge.onConfig(CHANNEL, (data) => {
@@ -1381,6 +1443,7 @@
       jailCellEnabled = data.jailCell !== false;
       funnyAIEnabled = data.funnyAI === true;
       summonAIEnabled = data.summonAI === true;
+      godAIEnabled = data.godAI === true;
 
       if (wasSummon && !summonAIEnabled) {
         removeSummoned();
