@@ -1,10 +1,11 @@
 (() => {
   'use strict';
 
-  const ELEMENTS = ['Keystrokes', 'FPSCounter', 'BPSCounter'];
-  const IMGUI = new Set(['Keystrokes', 'FPSCounter', 'BPSCounter']);
+  const ELEMENTS = ['Keystrokes', 'TargetInfo', 'FPSCounter', 'BPSCounter'];
+  const IMGUI = new Set(['Keystrokes', 'TargetInfo', 'FPSCounter', 'BPSCounter']);
   const DEFAULTS = {
     Keystrokes: { x: 100, y: 100, w: 144, h: 144 },
+    TargetInfo: { x: 200, y: 200, w: 260, h: 96 },
     FPSCounter: { x: 200, y: 200, w: 90, h: 42 },
     BPSCounter: { x: 200, y: 246, w: 120, h: 42 }
   };
@@ -38,6 +39,10 @@
   function ensureElements() {
     if (!HUD_ELEMENTS.Keystrokes) {
       hudElement('Keystrokes', 100, 100, 144, 144);
+    }
+
+    if (!HUD_ELEMENTS.TargetInfo) {
+      hudElement('TargetInfo', 200, 200, 260, 96);
     }
 
     if (ELEMENTS.includes('TargetHUD') && !HUD_ELEMENTS.TargetHUD) {

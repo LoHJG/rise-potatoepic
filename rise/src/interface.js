@@ -763,12 +763,671 @@ export function createInterface(H) {
     }
   }
 
+  const TI_S = { start: 0, from: 0, to: 0, value: 0, dur: 850, ease: 'outElastic', ready: false };
+  const TI_H = { start: 0, from: 0, to: 0, value: 0, dur: 500, ease: 'outSine', ready: false };
+  const TI_W = { start: 0, from: 0, to: 0, value: 0, dur: 300, ease: 'inOutSine', ready: false };
+  const TI_HU = { start: 0, from: 0, to: 0, value: 0, dur: 300, ease: 'inOutCubic', ready: false };
+  const TI = { data: null, at: 0, id: '', headUrl: '', hatUrl: '', portraitUrl: '', portraitBy: {}, nLastId: '', nLastWidth: 0, parts: [], lastHurt: 0, partRegularDrawn: false, fpX: 0, fpY: 0, fpHold: false };
+
+  function tiEase(kind, t) {
+    if (kind === 'outElastic') {
+      return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * 2.0943951023931953) * 0.5 + 1;
+    }
+    if (kind === 'inBack') {
+      return 2.70158 * t * t * t - 1.70158 * t * t;
+    }
+    if (kind === 'outSine') return Math.sin((t * Math.PI) / 2);
+    if (kind === 'outQuint') return 1 - Math.pow(1 - t, 5);
+    if (kind === 'inOutSine') return 1 - Math.cos((t * Math.PI) / 2);
+    if (kind === 'inOutCubic') return t < 0.5 ? 4 * t * t * t : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1;
+    return t;
+  }
+
+  function tiQ(anim, target, now, dur, ease) {
+    if (dur !== undefined) anim.dur = dur;
+    if (ease !== undefined) anim.ease = ease;
+    if (!anim.ready || anim.to !== target) {
+      anim.ready = true;
+      anim.to = target;
+      anim.from = anim.value;
+      anim.start = now;
+    }
+    const t = (now - anim.start) / anim.dur;
+    if (t >= 1) {
+      anim.value = target;
+      return anim.value;
+    }
+    anim.value = anim.from + (target - anim.from) * tiEase(anim.ease, Math.max(0, t));
+    return anim.value;
+  }
+
+  function tiC(c) {
+    return C(c[0], c[1], c[2], c.length > 3 ? c[3] / 255 : 1);
+  }
+
+  function tiMix(c1, c2, t) {
+    const a1 = c1.length > 3 ? c1[3] : 255;
+    const a2 = c2.length > 3 ? c2[3] : 255;
+    return [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t, a1 + (a2 - a1) * t];
+  }
+
+  function tiBox(x, y, w, h, r, c1, c2, vertical) {
+    if (!(w > 0.01) || !(h > 0.01)) return;
+    H.R(x, y, w, h, tiC(c1), r);
+    const a1 = c1.length > 3 ? c1[3] : 255;
+    const a2 = c2.length > 3 ? c2[3] : 255;
+    if (Math.abs(c1[0] - c2[0]) + Math.abs(c1[1] - c2[1]) + Math.abs(c1[2] - c2[2]) + Math.abs(a1 - a2) < 1) return;
+    const n = 18;
+    const rr = Math.min(r, Math.min(w, h) / 2);
+    if (vertical) {
+      H.clip(x + rr * 0.4, y, Math.max(0, w - rr * 0.8), h);
+      for (let i = 0; i < n; i += 1) {
+        const t = (i + 0.5) / n;
+        H.R(x, y + (h * i) / n, w, h / n + 0.6, 0, C(c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t, (a1 + (a2 - a1) * t) / 255));
+      }
+      H.unclip();
+    } else {
+      H.clip(x, y + rr * 0.4, w, Math.max(0, h - rr * 0.8));
+      for (let i = 0; i < n; i += 1) {
+        const t = (i + 0.5) / n;
+        H.R(x + (w * i) / n, y, w / n + 0.6, h, 0, C(c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t, (a1 + (a2 - a1) * t) / 255));
+      }
+      H.unclip();
+    }
+  }
+
+  function tiTestBox(x, y, w, h, r, c1, c2) {
+    if (!(w > 0.01) || !(h > 0.01)) return;
+    H.R(x, y, w, h, tiC(c1), r);
+    const n = 22;
+    const rr = Math.min(r, Math.min(w, h) / 2);
+    const tm = performance.now() / 1000;
+    H.clip(x + rr * 0.4, y, Math.max(0, w - rr * 0.8), h);
+    for (let i = 0; i < n; i += 1) {
+      const u = (i + 0.5) / n;
+      const f = 0.5 + 0.5 * Math.sin(3 * (u + tm));
+      const c = tiMix(c1, c2, f);
+      H.R(x + (w * i) / n, y, w / n + 0.6, h, 0, C(c[0], c[1], c[2], (c[3] === undefined ? 255 : c[3]) / 255));
+    }
+    H.unclip();
+  }
+
+  function tiOutlineGrad(x, y, w, h, r, th, c1, c2) {
+    if (!(w > 1) || !(h > 1)) return;
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    const put = (px, py, bw, bh) => {
+      const s = Math.max(0, Math.min(1, (px + bw / 2 - x) / w));
+      const t = Math.max(0, Math.min(1, (py + bh / 2 - y) / h));
+      const a = (s + t) / 2;
+      const b = Math.abs(1 - a * 2);
+      const c = tiMix(c1, c2, b);
+      H.R(px, py, bw, bh, C(c[0], c[1], c[2], (c[3] === undefined ? 255 : c[3]) / 255), 0);
+    };
+    const segs = 10;
+    const hx = Math.max(0, w - rad * 2);
+    const vy = Math.max(0, h - rad * 2);
+    for (let i = 0; i < segs; i += 1) {
+      const px = x + rad + (hx * i) / segs;
+      put(px, y, hx / segs + 0.6, th);
+      put(px, y + h - th, hx / segs + 0.6, th);
+      const py = y + rad + (vy * i) / segs;
+      put(x, py, th, vy / segs + 0.6);
+      put(x + w - th, py, th, vy / segs + 0.6);
+    }
+    const corners = [[x + rad, y + rad, Math.PI, Math.PI * 1.5], [x + w - rad, y + rad, -Math.PI / 2, 0], [x + w - rad, y + h - rad, 0, Math.PI / 2], [x + rad, y + h - rad, Math.PI / 2, Math.PI]];
+    for (const [ccx, ccy, a0, a1] of corners) {
+      for (let i = 0; i < 4; i += 1) {
+        const a = a0 + ((a1 - a0) * (i + 0.5)) / 4;
+        put(ccx + Math.cos(a) * (rad - th / 2) - th / 2, ccy + Math.sin(a) * (rad - th / 2) - th / 2, th, th);
+      }
+    }
+  }
+
+  function tiDropShadow(x, y, size, r, us) {
+    for (let f = 0; f <= 1.5; f += 0.5) {
+      const d = f * us;
+      H.R(x - d / 2, y - d / 2, size + d, size + d, C(0, 0, 0, 3 / 255), r);
+    }
+  }
+
+  function tiHead(x, y, size, fillR, outlineR, outlineOn, shadowOn, tint, us) {
+    if (!(size > 0.5)) return;
+    if (shadowOn) tiDropShadow(x, y, size, outlineR, us);
+    const id = TI.headUrl && H.headTex ? H.headTex(TI.headUrl) : null;
+    const red = Math.max(0, Math.min(1, (Number(tint) || 0) / 9));
+    const c = C(255, Math.round(255 * (1 - red)), Math.round(255 * (1 - red)), 1);
+    if (id) H.imgR(id, x, y, size, size, c, fillR, 0);
+    else H.R(x, y, size, size, C(0, 0, 0, 0.45), fillR);
+    if (outlineOn && H.rs) {
+      H.rs(x - 0.5 * us, y - 0.5 * us, size + us, size + us, C(0, 0, 0, 40 / 255), outlineR, 0.5 * us);
+    }
+  }
+
+  function tiHeadHat(x, y, size) {
+    const id = TI.headUrl && H.headTex ? H.headTex(TI.headUrl) : null;
+    const hat = TI.hatUrl && H.headTex ? H.headTex(TI.hatUrl) : null;
+    if (id) H.imgR(id, x, y, size, size, 0xffffffff, 0, 0);
+    if (hat) H.imgR(hat, x, y, size, size, 0xffffffff, 0, 0);
+  }
+
+  function tiPartBurst(ctx, x, y) {
+    const K = HUDK;
+    const h0 = Math.min(10, Math.max(1, Number(ctx.data.hurtTime) || 10));
+    for (let t = 0; t < 10; t += 1) {
+      const ht = h0 - t;
+      if (ht <= 0) break;
+      const d0 = ht * 0.5;
+      for (let i = 0; i < d0 * Math.random() / 2; i += 1) {
+        const c = tiMix(ctx.acA, ctx.acB, Math.random());
+        TI.parts.push({
+          x: x + 20 * K,
+          y: y + 20 * K,
+          vx: (Math.random() - 0.5) * 1.7 * K,
+          vy: (Math.random() - 0.5) * 1.7 * K,
+          s: (2 + Math.random() * 3) * K,
+          r: c[0],
+          g: c[1],
+          b: c[2],
+          alpha: Math.random() * 255,
+          last: performance.now(),
+          born: performance.now()
+        });
+      }
+    }
+  }
+
+  function tiPartStep(now) {
+    for (let k = TI.parts.length - 1; k >= 0; k -= 1) {
+      const p = TI.parts[k];
+      if (now - p.born > 3000) {
+        TI.parts.splice(k, 1);
+        continue;
+      }
+      const el = Math.min(40, Math.max(0, now - p.last));
+      for (let i = 0; i <= el; i += 1) {
+        p.x += p.vx / 10;
+        p.y += p.vy / 10;
+        p.vx *= 0.999;
+        p.vy *= 0.999;
+      }
+      p.last = now;
+      p.za = Math.min(255, Math.floor(p.alpha) * 3);
+      p.pa = Math.floor(p.alpha);
+      p.alpha = Math.max(p.alpha - el / 18, 0);
+    }
+  }
+
+  function tiPartDraw(kind) {
+    for (const p of TI.parts) {
+      if (p.pa === undefined) continue;
+      const a = kind === 'bloom' ? p.za : p.pa;
+      H.R(p.x, p.y, p.s, p.s, C(p.r, p.g, p.b, a / 255), p.s / 2);
+    }
+  }
+
+  function tiBgColors(bgMode, xu, yu, hu, acA, acB, bgA) {
+    let c1 = [0, 0, 0, bgA];
+    let c2 = [0, 0, 0, bgA];
+    let textA = acA;
+    let textB = acB;
+    if (bgMode === 'Tint') {
+      const t1 = acc(xu, yu);
+      const t2 = acc(xu, yu + hu);
+      c1 = [t1[0] / 5, t1[1] / 5, t1[2] / 5, 128];
+      c2 = [t2[0] / 5, t2[1] / 5, t2[2] / 5, 128];
+    } else if (bgMode === 'Solid') {
+      c1 = [acA[0], acA[1], acA[2], 128];
+      c2 = [acB[0], acB[1], acB[2], 128];
+      textA = [255, 255, 255];
+      textB = [164, 164, 164];
+    }
+    return { c1, c2, textA, textB };
+  }
+
+  function tiMc(t, x, y, su, c, shadow) {
+    const px = su * HUDK;
+    const a = (c.length > 3 ? c[3] : 255) / 255;
+    if (shadow) {
+      H.TD(t, x + HUDK, y + HUDK, px, C(Math.floor(c[0] * 0.25), Math.floor(c[1] * 0.25), Math.floor(c[2] * 0.25), a), FT.P);
+    }
+    H.TD(t, x, y, px, col(c, a), FT.P);
+  }
+
+  function tiMcW(t, su) {
+    return H.tw(t, su * HUDK, FT.P) / HUDK;
+  }
+
+  function tiModern(ctx, x, y, measure) {
+    const K = HUDK;
+    const twU = (t, s, f) => H.tw(t, s * K, f) / K;
+    const S = 22;
+    const b0 = 32;
+    const pad = 8;
+    const wName = twU(ctx.name, S, FT.M);
+    const wStatus = twU(ctx.status, S, FT.L);
+    const hpText = ctx.hp.toFixed(1);
+    const wHp = twU(hpText, S, FT.M);
+    const barW = Math.max(wStatus + wName + 35 - wHp, 65);
+    const hurt = ctx.hurt;
+    const w = 48 + barW + 4 + wHp + 8;
+    const h = 48;
+    const sc = tiQ(TI_S, ctx.fresh ? 1 : 0, ctx.now, ctx.fresh ? 850 : 400, ctx.fresh ? 'outElastic' : 'inBack');
+    const hpW = measure ? 0 : tiQ(TI_H, ctx.ratio * barW, ctx.now, 250, 'outQuint');
+    if (!measure && sc > 0) {
+      const cx = x + (w * K) / 2;
+      const cy = y + (h * K) / 2;
+      const SX = (u) => cx + sc * (u - w / 2) * K;
+      const SY = (v) => cy + sc * (v - h / 2) * K;
+      const SS = (v) => v * K * sc;
+      const us = K * sc;
+      const rU = (lay.round * 2) / K;
+      const cols = tiBgColors(ctx.bgMode, x / K, y / K, h, ctx.acA, ctx.acB, ctx.bgA);
+      const bx = pad + b0 + 7;
+      const by = pad + b0 - 4 - 7;
+      if (ctx.particles && ctx.newHurt) tiPartBurst(ctx, x, y);
+      if (lay.sh) {
+        H.bloom(SX(0.5), SY(0.5), SS(w - 1), SS(h - 1), lay.bloom, SS(17), C(0, 0, 0, 190 / 255));
+        frostPage(SX(0), SY(0), SS(w - 1), SS(h), SS(16));
+      }
+      tiBox(SX(0), SY(0), SS(w - 1), SS(h), SS(16), cols.c1, cols.c2, true);
+      H.TD(ctx.status, SX(pad + b0 + 7), SY(pad + 4 + 2), SS(S), col([255, 255, 255]), FT.L);
+      H.TD(ctx.name, SX(bx + wStatus + 3), SY(pad + 4 + 2.5), SS(S), col(cols.textA), FT.M);
+      tiBox(SX(bx), SY(by), SS(barW), SS(6), SS(3), ctx.rK2, ctx.rK, true);
+      tiBox(SX(bx), SY(by), SS(hpW), SS(6), SS(3), cols.textB, cols.textA, true);
+      H.TD(hpText, SX(bx + barW + 4), SY(pad + b0 - 4 - 8), SS(S), col(cols.textA), FT.M);
+      TI.partRegularDrawn = true;
+      tiPartDraw('regular');
+      tiHead(SX(pad + hurt / 2), SY(pad + hurt / 2), SS(b0 - hurt), SS(rU), SS(rU), true, true, hurt / 9, us);
+    }
+    return { w: w * K, h: h * K };
+  }
+
+  function tiCreida(ctx, x, y, measure) {
+    const K = HUDK;
+    const twU = (t, s, f) => H.tw(t, s * K, f) / K;
+    const S = 22;
+    const b0 = 32;
+    const pad = 10;
+    const wName = twU(ctx.name, S, FT.M);
+    const hpText = ctx.hp.toFixed(1);
+    const wHp = twU(hpText, S, FT.M);
+    const label = 'Name:';
+    const wLabel = twU(label, S, FT.L);
+    const barW = Math.max(wName + 35 - wHp, 75);
+    const hurt = ctx.hurt;
+    const w = 52 + barW + 4 + wHp + 10;
+    const h = 42;
+    const sc = tiQ(TI_S, ctx.fresh ? 1 : 0, ctx.now, ctx.fresh ? 850 : 400, ctx.fresh ? 'outElastic' : 'inBack');
+    const hpW = measure ? 0 : tiQ(TI_H, ctx.ratio * barW, ctx.now, 250, 'outQuint');
+    const hAnim = measure ? 1 : tiQ(TI_HU, hurt / 2, ctx.now, 300, 'inOutCubic');
+    if (!measure && sc > 0) {
+      const cx = x + (w * K) / 2;
+      const cy = y + (h * K) / 2;
+      const SX = (u) => cx + sc * (u - w / 2) * K;
+      const SY = (v) => cy + sc * (v - h / 2) * K;
+      const SS = (v) => v * K * sc;
+      const us = K * sc;
+      const rU = (lay.round * 2) / K;
+      const cols = tiBgColors(ctx.bgMode, x / K, y / K, h, ctx.acA, ctx.acB, ctx.bgA);
+      const bx = pad + b0 + 6;
+      const by = pad + b0 - 4 - 7;
+      if (ctx.particles && ctx.newHurt) tiPartBurst(ctx, x, y);
+      if (lay.sh) {
+        H.bloom(SX(3.5), SY(5.5), SS(w - 2), SS(h - 1), lay.bloom, SS(12), C(0, 0, 0, 190 / 255));
+        H.bloom(SX(bx), SY(by), SS(hpW), SS(6), lay.bloom, SS(3), C(ctx.acA[0], ctx.acA[1], ctx.acA[2], 1));
+        frostPage(SX(3), SY(5), SS(w - 1), SS(h), SS(11));
+      }
+      tiBox(SX(3), SY(5), SS(w - 1), SS(h), SS(11), cols.c1, cols.c2, true);
+      H.TD(label, SX(bx), SY(pad + 4 + 2), SS(S), col([255, 255, 255]), FT.L);
+      H.TD(ctx.name, SX(bx + wLabel + 3), SY(pad + 4 + 2.5), SS(S), col(cols.textA), FT.M);
+      tiBox(SX(bx), SY(by), SS(barW), SS(6.5), SS(3.5), ctx.rK2, ctx.rK, true);
+      tiTestBox(SX(bx), SY(by), SS(hpW), SS(6.5), SS(3.5), cols.textB, cols.textA);
+      H.TD(hpText, SX(bx + barW + 4), SY(pad + b0 - 4 - 8), SS(S), col(cols.textA), FT.M);
+      const off = hAnim === 0 ? 1 : hAnim;
+      TI.partRegularDrawn = true;
+      tiPartDraw('regular');
+      tiHead(SX(pad + off / 2), SY(pad + off / 2), SS(b0 - hurt / 2), SS(7), SS(rU), true, true, hurt / 9, us);
+    }
+    return { w: w * K, h: h * K };
+  }
+
+  function tiCompact(ctx, x, y, measure) {
+    const K = HUDK;
+    const twU = (t, s, f) => H.tw(t, s * K, f) / K;
+    const S = 18;
+    const b0 = 35;
+    const pad = 6;
+    const wName = twU(ctx.name, S, FT.L);
+    const barW = Math.max(wName + 15, 70);
+    const hurt = ctx.hurt;
+    const w = 47 + barW + 4 + 6;
+    const h = 47;
+    const sc = tiQ(TI_S, ctx.fresh ? 1 : 0, ctx.now, ctx.fresh ? 850 : 400, ctx.fresh ? 'outElastic' : 'inBack');
+    const hpW = measure ? 0 : tiQ(TI_H, ctx.ratio * barW, ctx.now, 250, 'outQuint');
+    if (!measure && sc > 0) {
+      const cx = x + (w * K) / 2;
+      const cy = y + (h * K) / 2;
+      const SX = (u) => cx + sc * (u - w / 2) * K;
+      const SY = (v) => cy + sc * (v - h / 2) * K;
+      const SS = (v) => v * K * sc;
+      const us = K * sc;
+      const rU = (lay.round * 2) / K;
+      const bx = pad + b0 + 7 - 2.5;
+      const by = pad + b0 - 4 - 10;
+      const bw = w - 3.5;
+      const bh = h - 5;
+      if (lay.sh) {
+        const ga = C(ctx.acA[0], ctx.acA[1], ctx.acA[2], 1);
+        const gb = C(ctx.acB[0], ctx.acB[1], ctx.acB[2], 1);
+        const gt = 3;
+        H.bloom(SX(0), SY(0), SS(bw), SS(gt), lay.bloom, SS(7), gb);
+        H.bloom(SX(0), SY(bh - gt), SS(bw), SS(gt), lay.bloom, SS(7), gb);
+        H.bloom(SX(0), SY(0), SS(gt), SS(bh), lay.bloom, SS(7), ga);
+        H.bloom(SX(bw - gt), SY(0), SS(gt), SS(bh), lay.bloom, SS(7), ga);
+        frostPage(SX(0), SY(0), SS(bw), SS(bh), SS(8));
+      } else {
+        H.R(SX(0), SY(0), SS(bw), SS(bh), tiC(ctx.rK), SS(8));
+      }
+      tiOutlineGrad(SX(0), SY(0), SS(bw), SS(bh), SS(8), SS(0.5), [ctx.acA[0], ctx.acA[1], ctx.acA[2], 200], [ctx.acB[0], ctx.acB[1], ctx.acB[2], 200]);
+      H.TD(ctx.name, SX(bx), SY(pad + 4 + 1), SS(S), col([255, 255, 255]), FT.L);
+      const hpTxt = String(Math.round(ctx.hpRaw));
+      const hpTw = twU(hpTxt, S, FT.L);
+      H.TD(hpTxt, SX(b0 + barW + 4.5 - hpTw / 2), SY(pad + 4 + 1), SS(S), col(ctx.acB), FT.L);
+      tiBox(SX(bx), SY(by), SS(barW), SS(6), SS(3), ctx.rK2, ctx.rK, true);
+      tiBox(SX(bx), SY(by), SS(hpW), SS(6), SS(3), ctx.acB, ctx.acA, false);
+      TI.partRegularDrawn = true;
+      tiPartDraw('regular');
+      tiHead(SX(pad + hurt / 2 - 2.5), SY(pad + hurt / 2 - 2.5), SS(b0 - hurt), SS(rU), SS(rU), true, true, hurt / 9, us);
+    }
+    return { w: w * K, h: h * K };
+  }
+
+  function tiGodly(ctx, x, y, measure) {
+    const K = HUDK;
+    const twU = (t, s, f) => H.tw(t, s * K, f) / K;
+    const S = 18;
+    const b0 = 32;
+    const pad = 6;
+    const wName = twU(ctx.name, S, FT.P);
+    const barW = Math.max(wName + 15, 70);
+    const hurt = ctx.hurt;
+    const w = 44 + barW + 4 + 6;
+    const h = 44;
+    const sc = tiQ(TI_S, ctx.fresh ? 1 : 0, ctx.now, ctx.fresh ? 850 : 400, ctx.fresh ? 'outElastic' : 'inBack');
+    const hpW = measure ? 0 : tiQ(TI_H, ctx.ratio * barW, ctx.now, 250, 'outQuint');
+    if (!measure && sc > 0) {
+      const cx = x + (w * K) / 2;
+      const cy = y + (h * K) / 2;
+      const SX = (u) => cx + sc * (u - w / 2) * K;
+      const SY = (v) => cy + sc * (v - h / 2) * K;
+      const SS = (v) => v * K * sc;
+      const us = K * sc;
+      const rU = (lay.round * 2) / K;
+      const bx = pad + b0 + 7 - 2.5;
+      const by = pad + b0 - 4 - 6;
+      const bw = w - 3.5;
+      const bh = h - 4;
+      if (lay.sh) {
+        frostPage(SX(0), SY(0), SS(bw), SS(bh), SS(8));
+      }
+      H.R(SX(0), SY(0), SS(bw), SS(bh), tiC(ctx.rK), SS(8));
+      H.TD(ctx.name, SX(bx), SY(pad + 4 - 2), SS(S), col(ctx.acA), FT.P);
+      H.TD(String(Math.round(ctx.hpRaw)), SX(b0 + 22), SY(pad + 4 + 8), SS(S), col([255, 255, 255]), FT.P);
+      if (H.heart) {
+        const hid = H.heart();
+        if (hid) H.imgR(hid, SX(b0 + 11), SY(pad + 4 + 7.5), SS(9), SS(9), 0xffffffff, 0, 0);
+      }
+      tiBox(SX(bx), SY(by), SS(barW), SS(6), SS(3), ctx.rK2, ctx.rK, true);
+      tiBox(SX(bx), SY(by), SS(hpW), SS(6), SS(3), ctx.acB, ctx.acA, false);
+      TI.partRegularDrawn = true;
+      tiPartDraw('regular');
+      tiHead(SX(pad + hurt / 2 - 2), SY(pad + hurt / 2 - 2), SS(b0 - hurt), SS(rU), SS(rU), true, true, hurt / 9, us);
+    }
+    return { w: w * K, h: h * K };
+  }
+
+  function tiBms(ctx, x, y, measure) {
+    const K = HUDK;
+    const twU = (t, s, f) => H.tw(t, s * K, f) / K;
+    const S = 22;
+    const b0 = 32;
+    const pad = 4;
+    const barOff = 4;
+    const barW = 100;
+    const w = pad + b0 + pad + barW + barOff + pad;
+    const h = b0 + pad * 2;
+    const sc = tiQ(TI_S, ctx.fresh ? 1 : 0, ctx.now, ctx.fresh ? 850 : 400, ctx.fresh ? 'outElastic' : 'inBack');
+    const hpW = measure ? 0 : tiQ(TI_H, ctx.ratio * barW, ctx.now, 250, 'outQuint');
+    if (!measure && sc > 0) {
+      const cx = x + (w * K) / 2;
+      const cy = y + (h * K) / 2;
+      const SX = (u) => cx + sc * (u - w / 2) * K;
+      const SY = (v) => cy + sc * (v - h / 2) * K;
+      const SS = (v) => v * K * sc;
+      const us = K * sc;
+      const labelW = twU('Name:', S, FT.L);
+      const bx = pad + b0 + barOff;
+      const by = pad + b0 - barOff - 10;
+      if (lay.sh) {
+        H.bloom(SX(0.5), SY(0), SS(w - 4.5), SS(h), lay.bloom, SS(7), C(0, 0, 0, 190 / 255));
+        frostPage(SX(0), SY(0), SS(w - 4.5), SS(h), SS(6));
+      }
+      tiBox(SX(0), SY(0), SS(w - 4), SS(h), SS(6), ctx.rK, ctx.rK, true);
+      H.TD(ctx.name, SX(b0 + barOff + labelW + 3 - 28), SY(pad + barOff), SS(S), col([255, 255, 255]), FT.L);
+      tiHead(SX(pad), SY(pad), SS(b0), SS(3), SS(5), false, true, 0, us);
+      H.R(SX(bx), SY(by), SS(barW), SS(12), C(44, 44, 44, 1), SS(2));
+      H.R(SX(bx), SY(by), SS(hpW), SS(12), C(ctx.acA[0], ctx.acA[1], ctx.acA[2], 100 / 255), SS(2));
+      const pct = Math.round((ctx.hp / ctx.maxHp) * 100) + '%';
+      const pctW = twU(pct, S, FT.L);
+      H.TD(pct, SX(bx + barW + barOff - 50 - pctW / 2), SY(pad + b0 - barOff - 8), SS(S), col([255, 255, 255]), FT.L);
+    }
+    return { w: w * K, h: h * K };
+  }
+
+  function tiNovoline(ctx, x, y, measure) {
+    const K = HUDK;
+    const TSU = 12;
+    const nameW = tiMcW(ctx.name, TSU);
+    const targetW = 74 + nameW;
+    if (!ctx.fresh) {
+      TI_W.ready = false;
+      TI.nLastId = '';
+      return { w: (measure ? targetW : TI.nLastWidth) * K, h: 42 * K };
+    }
+    if (TI.nLastId !== ctx.id) {
+      TI.nLastId = ctx.id;
+      TI_W.ready = false;
+      TI_W.value = TI.nLastWidth;
+    }
+    const w = tiQ(TI_W, targetW, ctx.now, 300, 'inOutSine');
+    if (measure) return { w: w * K, h: 42 * K };
+    const bx = 44;
+    const by = 22;
+    const bw = 26 + nameW;
+    const hpW = tiQ(TI_H, bw * ctx.ratio, ctx.now, 500, 'outSine');
+    const brightB = [ctx.acB[0] * 0.5, ctx.acB[1] * 0.5, ctx.acB[2] * 0.5];
+    const OX = (u) => x + u * K;
+    const OY = (v) => y + v * K;
+    H.R(OX(0), OY(0), w * K, 42 * K, tiC([40, 40, 40, 255]), 0);
+    tiMc(ctx.name, OX(44), OY(10), TSU, [255, 255, 255], true);
+    H.R(OX(bx), OY(by), bw * K, 11 * K, tiC([21, 21, 21, 150]), 0);
+    H.R(OX(bx), OY(by), Math.max(0, hpW * K), 11 * K, tiC([brightB[0], brightB[1], brightB[2], 255]), 0);
+    H.R(OX(bx), OY(by), Math.max(0, bw * ctx.ratio * K), 11 * K, col(ctx.acA), 0);
+    const pct = (ctx.ratio * 100).toFixed(1) + '%';
+    const pctW = tiMcW(pct, TSU);
+    tiMc(pct, OX(bx + bw / 2 - pctW / 2), OY(24.5), TSU, [255, 255, 255], true);
+    if (lay.sh) {
+      H.bloom(OX(bx), OY(by), Math.max(1, bw * ctx.ratio * K), 11 * K, lay.bloom, 0, col(ctx.acA));
+    }
+    tiHeadHat(OX(1), OY(1), 40 * K);
+    TI.nLastWidth = w;
+    return { w: w * K, h: 42 * K };
+  }
+
+  function tiExhibition(ctx, x, y, measure) {
+    const K = HUDK;
+    const TSU = 12;
+    const w = 140 * K;
+    const h = 50 * K;
+    if (measure || !ctx.fresh) return { w, h };
+    H.R(x, y, w, h, tiC([0, 0, 0, 255]), 0);
+    H.R(x + 0.5 * K, y + 0.5 * K, 139 * K, 49 * K, tiC([60, 60, 60, 255]), 0);
+    H.R(x + 1.5 * K, y + 1.5 * K, 137 * K, 47 * K, tiC([0, 0, 0, 255]), 0);
+    H.R(x + 2 * K, y + 2 * K, 136 * K, 46 * K, tiC([25, 25, 24, 255]), 0);
+    tiMc(ctx.name, x + 40 * K, y + 6 * K, TSU, [255, 255, 255], false);
+    const line = 'HP: ' + Math.round(ctx.hpRaw) + ' | Dist: ' + Math.round(ctx.dist);
+    tiMc(line, x + 40 * K, y + 17 * K, TSU * 0.7, [255, 255, 255], false);
+    let hc = [0, 165, 0];
+    if (ctx.hpRaw < ctx.maxHp / 1.5) hc = [200, 200, 0];
+    if (ctx.hpRaw < ctx.maxHp / 2.5) hc = [200, 155, 0];
+    if (ctx.hpRaw < ctx.maxHp / 4) hc = [120, 0, 0];
+    const bx = x + 40 * K;
+    const by = y + 25 * K;
+    H.R(bx, by, 91 * K, 5 * K, tiC([hc[0], hc[1], hc[2], 50]), 0);
+    H.R(bx, by, 91 * K * ctx.ratio, 6 * K, tiC([hc[0], hc[1], hc[2], 255]), 0);
+    H.R(bx, by, 91 * K, 1 * K, tiC([0, 0, 0, 255]), 0);
+    H.R(bx, by + 5 * K, 91 * K, 1 * K, tiC([0, 0, 0, 255]), 0);
+    for (let i = 0; i < 10; i += 1) {
+      H.R(bx + 10 * K * i, by, 1 * K, 6 * K, tiC([0, 0, 0, 255]), 0);
+    }
+    if (H.portraitTex && TI.portraitUrl) {
+      const pt = H.portraitTex(TI.portraitUrl);
+      if (pt) H.imgR(pt, x, y, 30 * K, 50 * K, 0xffffffff, 0, 0);
+    }
+    return { w, h };
+  }
+
+  function tiWurst(ctx, x, y, measure) {
+    const K = HUDK;
+    const TSU = 12;
+    const w = 185 * K;
+    const h = 34 * K;
+    if (measure || !ctx.fresh) return { w, h };
+    H.R(x, y, w, h, tiC([255, 255, 255, 100]), 0);
+    tiMc('Name: ' + ctx.name, x + 4 * K, y + 4 * K, TSU, [0, 0, 0], false);
+    H.R(x + 4 * K, y + 16 * K, 177 * K * ctx.ratio, 10 * K, tiC([255, 200, 0, 255]), 0);
+    return { w, h };
+  }
+
+  function tiRun(mode, ctx, x, y, measure) {
+    if (mode === 'BMS') return tiBms(ctx, x, y, measure);
+    if (mode === 'Compact') return tiCompact(ctx, x, y, measure);
+    if (mode === 'Novoline') return tiNovoline(ctx, x, y, measure);
+    if (mode === 'Godly') return tiGodly(ctx, x, y, measure);
+    if (mode === 'Creida Modern') return tiCreida(ctx, x, y, measure);
+    if (mode === 'Exhibition') return tiExhibition(ctx, x, y, measure);
+    if (mode === 'Wurst') return tiWurst(ctx, x, y, measure);
+    return tiModern(ctx, x, y, measure);
+  }
+
+  function targetInfo() {
+    const raw = HD().targetInfo;
+    const now = performance.now();
+    if (raw && raw.hasTarget) {
+      TI.data = raw;
+      TI.at = now;
+    }
+    const data = TI.data;
+    if (!data) return;
+    const fresh = Boolean(raw && raw.hasTarget && now - TI.at < 2000);
+    const mode = String(modVal('Target Info', 'Mode', 'Modern'));
+    const id = String(data.id || data.name || '');
+    if (id !== TI.id) {
+      TI.id = id;
+      TI.headUrl = '';
+      TI.hatUrl = '';
+      TI.portraitUrl = TI.portraitBy[id] || '';
+      TI.lastHurt = 0;
+    }
+    if (typeof data.head === 'string' && data.head) {
+      TI.headUrl = data.head;
+    }
+    if (typeof data.hat === 'string' && data.hat) {
+      TI.hatUrl = data.hat;
+    }
+    if (typeof data.portrait === 'string' && data.portrait) {
+      TI.portraitUrl = data.portrait;
+      TI.portraitBy[id] = data.portrait;
+      const pkeys = Object.keys(TI.portraitBy);
+      if (pkeys.length > 24) {
+        delete TI.portraitBy[pkeys[0]];
+      }
+    }
+    const acA = themeC()[0];
+    const acB = themeC()[1] || acA;
+    const hurtNow = Math.max(0, Number(data.hurtTime) || 0);
+    const newHurt = hurtNow > TI.lastHurt && hurtNow > 1;
+    TI.lastHurt = hurtNow;
+    const maxHp = Math.max(0.01, Number(data.maxHealth) || 20);
+    let hpRaw = Number(data.health);
+    if (!Number.isFinite(hpRaw)) hpRaw = maxHp;
+    const hp = Math.min(Math.round(hpRaw * 10) / 10, maxHp);
+    const ctx = {
+      data,
+      id,
+      now,
+      fresh,
+      mode,
+      bgMode: String(modVal('Target Info', 'Background Mode', 'Glass')),
+      particles: !!modVal('Target Info', 'Particles', 1),
+      name: String(data.name || 'Target'),
+      hpRaw,
+      hp,
+      maxHp,
+      ratio: Math.max(0, Math.min(1, hp / maxHp)),
+      hurt: Math.max(0, (Number(data.hurtTime) || 0) * 0.5),
+      newHurt,
+      status: data.status === 'Losing' ? 'Losing:' : 'Winning:',
+      dist: Number(data.distance) || 0,
+      acA,
+      acB,
+      bgA: Number(lay.bgA) || 150,
+      rK: [0, 0, 0, Number(lay.bgA) || 150],
+      rK2: [0, 0, 0, Math.floor((Number(lay.bgA) || 150) / 1.7)]
+    };
+    const lay0 = HL();
+    const lp = lay0.TargetInfo || lay0['Target Info'];
+    let x = lp ? Number(lp.x) || 0 : 200;
+    let y = lp ? Number(lp.y) || 0 : 200;
+    const partMode = mode === 'Modern' || mode === 'Compact' || mode === 'Creida Modern' || mode === 'Godly';
+    TI.partRegularDrawn = false;
+    if (partMode) {
+      tiPartStep(now);
+      if (lay.sh) tiPartDraw('bloom');
+    }
+    const size = tiRun(mode, ctx, x, y, true);
+    if (modVal('Target Info', 'Follow Player', 0)) {
+      const sc = HD().targetScreen;
+      const scr = sc && sc.id === id ? sc.screen : null;
+      if (scr && Number.isFinite(Number(scr.x)) && Number.isFinite(Number(scr.y)) && Number(scr.w) > 0 && Number(scr.h) > 0) {
+        const ox = H.ox ? H.ox() : 0;
+        const oy = H.oy ? H.oy() : 0;
+        TI.fpX = Number(scr.x) + Number(scr.w) + ox;
+        TI.fpY = (Number(scr.y) + oy + Number(scr.y) + Number(scr.h) + oy) / 2 - size.h / 2;
+        TI.fpHold = true;
+      }
+      if (TI.fpHold) {
+        x = TI.fpX;
+        y = TI.fpY;
+      }
+    } else {
+      TI.fpHold = false;
+    }
+    const res = tiRun(mode, ctx, x, y, false);
+    if (partMode && !TI.partRegularDrawn) {
+      tiPartDraw('regular');
+    }
+    HR.TargetInfo = { x, y, w: res.w, h: res.h };
+    HR['Target Info'] = HR.TargetInfo;
+  }
+
   function extras() {
     H.set(1, 0, 0);
 
     if (modOn('FPS Counter')) counter('FPSCounter', 'FPS Counter', 'FPS', String(Math.round(Number(HD().fps) || 0)));
     if (modOn('BPS Counter')) counter('BPSCounter', 'BPS Counter', 'BPS', String(HD().bps || '0.00'));
     if (modOn('Key Strokes')) keyStrokes();
+    if (modOn('Target Info')) targetInfo();
     if (modOn('Name Tags')) tags();
 
     H.restore();

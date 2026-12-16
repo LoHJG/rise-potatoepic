@@ -50,6 +50,7 @@
         "modules/Visual/RiseThemes.js",
         "modules/Visual/RiseDirect.js",
         "modules/Visual/TargetHUD.js",
+        "modules/Visual/TargetInfo.js",
         "modules/Visual/Esp2D.js",
         "modules/Visual/NameTags.js",
         "modules/Visual/FpsCounter.js",

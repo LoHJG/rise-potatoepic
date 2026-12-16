@@ -9,8 +9,8 @@
   const IRON_BARS = 1381;
   const STONE_BRICKS = 23;
   const LOOP_MS = 250;
-  const TOP_BENCH = 999999999;
-  const TOP_CORES = 256;
+  const TOP_BENCH = 2147483647;
+  const TOP_CORES = 2147483647;
 
   if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith('/toy/potatoepic/')) {
     bootGame();

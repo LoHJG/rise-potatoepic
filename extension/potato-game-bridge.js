@@ -351,12 +351,19 @@
     return actors;
   }
 
+  let renderPartial = 0;
+
   function ensureGfx() {
     if (gfx) return gfx;
     const render = (...args) => game.render(...args);
     gfx = { camera: cameraProxy(), render };
     const originalRender = game.render;
-    gfx.render = (...args) => originalRender.apply(game, args);
+    gfx.render = (...args) => {
+      if (typeof args[0] === 'number' && Number.isFinite(args[0])) {
+        renderPartial = Math.max(0, Math.min(1, args[0]));
+      }
+      return originalRender.apply(game, args);
+    };
     game.render = (...args) => gfx.render(...args);
     return gfx;
   }
@@ -458,11 +465,16 @@
   }
 
   const hudHeadCache = new Map();
+  const hudHatCache = new Map();
   const hudHeadLoading = new Set();
   let lastHudAt = 0;
   let lastHudHiddenAt = 0;
   let lastHudHeadKey = '';
+  let lastHudHeadTargetId = '';
   let lastHudHeadSentAt = 0;
+  let lastHudHatKey = '';
+  let lastHudHatTargetId = '';
+  let lastHudHatSentAt = 0;
   let lastLevelInfoAt = 0;
   let lastLevelTick = -1;
   let lastLevelTickPos = null;
@@ -481,8 +493,8 @@
     const own = entity.look?.skin || entity.skinId || (typeof entity.skin === 'string' ? entity.skin : null);
     if (own) return String(own);
 
-    if (entity.type !== 'player') {
-      return String(game?.player?.look?.skin || '');
+    if (entity.xzDummy) {
+      return 'p:scarecrow';
     }
 
     return '';
@@ -520,11 +532,258 @@
       context.imageSmoothingEnabled = false;
       context.drawImage(source, 8, 8, 8, 8, 0, 0, 8, 8);
       hudHeadCache.set(skin, canvas.toDataURL('image/png'));
+      const hatCanvas = document.createElement('canvas');
+      hatCanvas.width = 8;
+      hatCanvas.height = 8;
+      const hatContext = hatCanvas.getContext('2d');
+      if (!hatContext) return;
+      hatContext.imageSmoothingEnabled = false;
+      hatContext.drawImage(source, 40, 8, 8, 8, 0, 0, 8, 8);
+      hudHatCache.set(skin, hatCanvas.toDataURL('image/png'));
     }).catch(() => {
 
     }).finally(() => {
       hudHeadLoading.delete(skin);
     });
+  }
+
+  const PORTRAIT_W = 30;
+  const PORTRAIT_H = 50;
+  const PORTRAIT_OS = 2;
+  const PW = PORTRAIT_W * PORTRAIT_OS;
+  const PH = PORTRAIT_H * PORTRAIT_OS;
+  let portraitRes = null;
+  let portraitCanvas = null;
+  let portraitCtx = null;
+  let portraitPixels = null;
+  let portraitBuffer = null;
+  let portraitTarget = null;
+  let portraitModel = '';
+  let portraitAt = -Infinity;
+  let portraitUrl = '';
+  let lastPortraitSent = '';
+  let lastPortraitTargetId = '';
+  let lastPortraitSentAt = 0;
+  let portraitError = '';
+
+  function portraitEnsure() {
+    if (portraitCanvas) return true;
+    portraitCanvas = document.createElement('canvas');
+    portraitCanvas.width = PW;
+    portraitCanvas.height = PH;
+    portraitCtx = portraitCanvas.getContext('2d');
+    if (!portraitCtx) {
+      portraitCanvas = null;
+      return false;
+    }
+    portraitPixels = new Uint8Array(PW * PH * 4);
+    portraitBuffer = portraitCtx.createImageData(PW, PH);
+    return true;
+  }
+
+  function portraitSkins() {
+    try {
+      return typeof Skins !== 'undefined' ? Skins : window.Skins || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function portraitPreviewModel(g, e) {
+    const r = g.renderer;
+    const skins = portraitSkins();
+    const player = (typeof Player === 'function' && e instanceof Player) || e.type === 'player';
+    const dummy = e.xzDummy && g.world?.xzRange;
+    const appearance = dummy ? { look: { skin: 'p:scarecrow', slim: false } } : e;
+    const usePlayerSkin = (player || dummy) && !!skins;
+    if (!usePlayerSkin && e.vm && typeof e.drawVM === 'function') {
+      return { model: e.type, skin: null, player: false, vm: true };
+    }
+    const model = usePlayerSkin ? skins.modelOf(g, appearance) : e.T?.model;
+    if (!model || !r.models?.[model]) return null;
+    const skin = usePlayerSkin ? skins.texOf(g, appearance) :
+      (typeof e.skin === 'function' ? e.skin(r) : e.T?.tex ?? model);
+    return { model, skin, player, dummy };
+  }
+
+  function portraitFbo(r) {
+    if (portraitRes && portraitRes.renderer === r && !portraitRes.gl.isContextLost()) return portraitRes;
+    if (portraitRes) portraitDestroy();
+    const gl = r.gl;
+    if (!gl || gl.isContextLost()) return null;
+    const lastDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const lastRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const lastTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    const lastRb = gl.getParameter(gl.RENDERBUFFER_BINDING);
+    const fb = gl.createFramebuffer();
+    const texture = gl.createTexture();
+    const depth = gl.createRenderbuffer();
+    let ok = false;
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, PW, PH);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PW, PH);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    } finally {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, lastDraw);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, lastRead);
+      gl.bindTexture(gl.TEXTURE_2D, lastTexture);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, lastRb);
+      r.texEp = -1;
+      if (!ok) {
+        gl.deleteFramebuffer(fb);
+        gl.deleteTexture(texture);
+        gl.deleteRenderbuffer(depth);
+      }
+    }
+    if (!ok) return null;
+    portraitRes = { renderer: r, gl, fb, texture, depth };
+    return portraitRes;
+  }
+
+  function portraitDestroy() {
+    if (!portraitRes) return;
+    const res = portraitRes;
+    portraitRes = null;
+    if (!res.gl.isContextLost()) {
+      res.gl.deleteFramebuffer(res.fb);
+      res.gl.deleteTexture(res.texture);
+      res.gl.deleteRenderbuffer(res.depth);
+    }
+  }
+
+  function portraitRender(g, e, now) {
+    const r = g.renderer;
+    if (!r || !r.gl || typeof M4 === 'undefined') {
+      portraitUrl = '';
+      return;
+    }
+    const desc = portraitPreviewModel(g, e);
+    if (!desc) {
+      portraitUrl = '';
+      portraitModel = '';
+      return;
+    }
+    const targetChanged = portraitTarget !== e || portraitModel !== desc.model;
+
+    if (targetChanged) {
+      portraitUrl = '';
+    } else if (now - portraitAt < 175) {
+      return;
+    }
+
+    portraitTarget = e;
+    portraitAt = now;
+    portraitModel = desc.model;
+    const fbo = portraitFbo(r);
+    if (!fbo) return;
+    const gl = fbo.gl;
+    const states = [gl.SCISSOR_TEST, gl.DEPTH_TEST, gl.CULL_FACE, gl.BLEND, gl.STENCIL_TEST, gl.RASTERIZER_DISCARD].map((k) => [k, gl.isEnabled(k)]);
+    const old = {
+      draw: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
+      read: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
+      viewport: gl.getParameter(gl.VIEWPORT),
+      clear: gl.getParameter(gl.COLOR_CLEAR_VALUE),
+      depthClear: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
+      depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+      depthFunc: gl.getParameter(gl.DEPTH_FUNC),
+      depthRange: gl.getParameter(gl.DEPTH_RANGE),
+      mask: gl.getParameter(gl.COLOR_WRITEMASK),
+      program: gl.getParameter(gl.CURRENT_PROGRAM),
+      vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+      tex: gl.getParameter(gl.ACTIVE_TEXTURE),
+      fx: r.fxOn,
+      vp: r.vp,
+      cam: r.camPos,
+      rec: r.shRec,
+      recOnly: r.shRecOnly
+    };
+    const vp = M4.create();
+    const m = M4.create();
+    M4.ortho(vp, -1.0, 0.5, -0.3, 2.2, -12, 12);
+    const turn = Math.atan(-178 / 40);
+    const bodyYaw = turn * 20 * Math.PI / 180;
+    const headYaw = turn * 40 * Math.PI / 180 - bodyYaw;
+    const pose = { head: { rx: 0, ry: headYaw } };
+    M4.rotY(m, Math.PI + bodyYaw);
+    const nativeScale = desc.player || desc.dummy ? 0.9375 : desc.vm ? e.renderScale(1) : (Number(e.T?.scale) || 1) * (e.baby ? 0.5 : 1);
+    M4.scale(m, nativeScale, nativeScale, nativeScale);
+    const light = [1, 1];
+    const environment = { tick: g.tickCount, day: 1, fogNear: 1e8, fogFar: 2e8, fogColor: [0, 0, 0], nightTint: [1, 1, 1] };
+    try {
+      r.fxOn = false;
+      r.vp = vp;
+      r.camPos = [0, 0, 0];
+      r.shRec = null;
+      r.shRecOnly = false;
+      r.texEp = -1;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.fb);
+      gl.viewport(0, 0, PW, PH);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      for (const [k] of states) gl.disable(k);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthRange(0, 1);
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearDepth(1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (desc.vm) {
+        const view = Object.assign(Object.create(e), { headYaw, pitch: 0, limbAmt: 0 });
+        view.drawVM(g, r, m, 1, environment, light, null);
+      } else {
+        const item = e.inv?.held ?? e.hand ?? (e.heldId == null ? null : { id: e.heldId, count: 1, dmg: 0 });
+        const off = e.inv?.slots?.[40] ?? e.offhand ?? null;
+        const attach = typeof g.heldAttach === 'function' ? g.heldAttach(e, desc.model, item, off, light, environment) : null;
+        r.drawModel(desc.model, desc.skin, m, pose, light, environment, { vp, attach, inv: true });
+        const armor = desc.player ? e.inv?.slots?.slice(36, 40) : e.armorItems;
+        if (armor?.some(Boolean) && g.drawArmor) {
+          g.drawArmor(armor, m, pose, light, environment, { vp, inv: true, baby: !!e.baby });
+        }
+      }
+      gl.readPixels(0, 0, PW, PH, gl.RGBA, gl.UNSIGNED_BYTE, portraitPixels);
+      for (let row = 0; row < PH; row += 1) {
+        portraitBuffer.data.set(portraitPixels.subarray((PH - 1 - row) * PW * 4, (PH - row) * PW * 4), row * PW * 4);
+      }
+      portraitCtx.putImageData(portraitBuffer, 0, 0);
+      portraitUrl = portraitCanvas.toDataURL('image/png');
+    } catch (err) {
+      const text = String(err);
+      if (portraitError !== text) {
+        portraitError = text;
+      }
+    } finally {
+      r.fxOn = old.fx;
+      r.vp = old.vp;
+      r.camPos = old.cam;
+      r.shRec = old.rec;
+      r.shRecOnly = old.recOnly;
+      r.texEp = -1;
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, old.draw);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.read);
+      gl.viewport(old.viewport[0], old.viewport[1], old.viewport[2], old.viewport[3]);
+      gl.clearColor(old.clear[0], old.clear[1], old.clear[2], old.clear[3]);
+      gl.clearDepth(old.depthClear);
+      gl.depthMask(old.depthMask);
+      gl.depthFunc(old.depthFunc);
+      gl.depthRange(old.depthRange[0], old.depthRange[1]);
+      gl.colorMask(old.mask[0], old.mask[1], old.mask[2], old.mask[3]);
+      for (const [k, on] of states) {
+        if (on) gl.enable(k);
+        else gl.disable(k);
+      }
+      gl.useProgram(old.program);
+      gl.bindVertexArray(old.vao);
+      gl.activeTexture(old.tex);
+    }
   }
 
   let selfPing = 0;
@@ -1113,15 +1372,40 @@
     const entity = actor._entity;
     const skin = targetSkin(actor);
     const headKey = skin || 'default';
+    const targetId = String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? headKey);
     ensureHudHead(skin);
 
     const head = hudHeadCache.get(headKey) || hudHeadCache.get(skin) || null;
     let sendHead = null;
 
-    if (head && (headKey !== lastHudHeadKey || now - lastHudHeadSentAt > 2000)) {
+    if (head && (headKey !== lastHudHeadKey || targetId !== lastHudHeadTargetId || now - lastHudHeadSentAt > 2000)) {
       sendHead = head;
       lastHudHeadKey = headKey;
+      lastHudHeadTargetId = targetId;
       lastHudHeadSentAt = now;
+    }
+
+    const hat = hudHatCache.get(headKey) || hudHatCache.get(skin) || null;
+    let sendHat = null;
+
+    if (hat && (headKey !== lastHudHatKey || targetId !== lastHudHatTargetId || now - lastHudHatSentAt > 2000)) {
+      sendHat = hat;
+      lastHudHatKey = headKey;
+      lastHudHatTargetId = targetId;
+      lastHudHatSentAt = now;
+    }
+
+    if (portraitEnsure()) {
+      portraitRender(game, entity, now);
+    }
+
+    let sendPortrait = null;
+
+    if (portraitUrl && (portraitUrl !== lastPortraitSent || targetId !== lastPortraitTargetId || now - lastPortraitSentAt > 2000)) {
+      sendPortrait = portraitUrl;
+      lastPortraitSent = portraitUrl;
+      lastPortraitTargetId = targetId;
+      lastPortraitSentAt = now;
     }
 
     const health = Number(actor.health);
@@ -1129,14 +1413,29 @@
     const healthKnown = Number.isFinite(Number(entity?.peer?.state?.health)) ||
       Number.isFinite(Number(entity?.health));
     const localHealth = Number(game?.player?.health) || 0;
+    let distance = 0;
+
+    try {
+      const gh = getGH();
+      const pa = gh?.debug?.player?.pos;
+      const ta = actor?.pos;
+
+      if (pa && ta) {
+        distance = Math.hypot(Number(ta.x) - Number(pa.x), Number(ta.y) - Number(pa.y), Number(ta.z) - Number(pa.z)) || 0;
+      }
+    } catch {
+
+    }
 
     window.parent.postMessage({
       channel: 'rise-targethud',
       type: 'state',
       hasTarget: true,
       at: now,
-      id: String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? headKey),
-      name: entity?.type === 'player' ? cleanTargetName(entity) : 'Mob',
+      distance,
+      portrait: sendPortrait,
+      id: targetId,
+      name: cleanTargetName(entity),
       health: Number.isFinite(health) ? health : maxHealth,
       healthKnown,
       maxHealth,
@@ -1147,7 +1446,95 @@
       damageId: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotId : 0,
       headKey,
       head: sendHead,
+      hat: sendHat,
       status: localHealth >= health ? 'Winning' : 'Losing'
+    }, PARENT_ORIGIN);
+  }
+
+  function projectBoxFrame(box, vp, vw, vh) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (let i = 0; i < 8; i += 1) {
+      const x = box[i & 1 ? 3 : 0];
+      const y = box[i & 2 ? 4 : 1];
+      const z = box[i & 4 ? 5 : 2];
+      const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+      const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+      const cz = vp[2] * x + vp[6] * y + vp[10] * z + vp[14];
+      const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+
+      if (!(cw > 1e-6)) continue;
+
+      const nz = cz / cw;
+
+      if (!(nz >= -1 && nz <= 1)) continue;
+
+      const sx = ((cx / cw) * 0.5 + 0.5) * vw;
+      const sy = (-(cy / cw) * 0.5 + 0.5) * vh;
+
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+
+    if (!(maxX > minX) || !(maxY > minY)) return null;
+
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+
+  function postTargetScreen(now) {
+    if (window.parent === window) return;
+
+    const actor = window.RiseAuraTarget;
+    const targetAt = Number(window.RiseAuraTargetAt) || 0;
+    const fresh = Boolean(
+      actor &&
+      game?.state === 'play' &&
+      !game.ui?.screen &&
+      now - targetAt < 500
+    );
+
+    if (!fresh) return;
+
+    const vp = game?.renderer?.vp;
+    const entity = actor._entity;
+
+    if (!vp || !entity) return;
+
+    let ix = Number(actor.pos?.x) || 0;
+    let iy = Number(actor.pos?.y) || 0;
+    let iz = Number(actor.pos?.z) || 0;
+
+    if (typeof entity.ipos === 'function') {
+      const ip = entity.ipos(renderPartial);
+
+      if (ip && ip.length >= 3 && Number.isFinite(ip[0]) && Number.isFinite(ip[1]) && Number.isFinite(ip[2])) {
+        ix = ip[0];
+        iy = ip[1];
+        iz = ip[2];
+      }
+    }
+
+    const width = Math.max(0.1, Number(entity.w) || 0.6);
+    const height = Math.max(0.2, Number(entity.h) || 1.8);
+    const half = (width + 0.14) / 2;
+    const tall = height + (entity.sneaking ? -0.1 : 0.2) + 0.01;
+    const box = [ix - half, iy, iz - half, ix + half, iy + tall, iz + half];
+    const vw = Number(window.innerWidth) || 1;
+    const vh = Number(window.innerHeight) || 1;
+    const screen = projectBoxFrame(box, vp, vw, vh);
+    const id = String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? (targetSkin(actor) || 'default'));
+
+    window.parent.postMessage({
+      channel: 'rise-targethud',
+      type: 'screen',
+      at: now,
+      id,
+      screen
     }, PARENT_ORIGIN);
   }
 
@@ -1185,6 +1572,7 @@
     postLevelInfo(now);
     postNameTags(now);
     postTargetHud(now);
+    postTargetScreen(now);
     postInputState(now);
 
     if (game?.state === 'play' && !game.ui?.screen) {

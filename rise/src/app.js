@@ -18,13 +18,13 @@ const [THEMES, KC, FLAGS] = await Promise.all([
   js(RISE_BASE + "data/themes695.json"), js(RISE_BASE + "data/keycolors.json"), js(RISE_BASE + "data/flags.json"),
 ]);
 
-for (const [file, fam] of [["psr.ttf", "Product400"], ["psm.ttf", "Product500"], ["psb.ttf", "Product700"], ["ic1.ttf", "Icon1"], ["ic3.ttf", "Icon3"]]) {
+for (const [file, fam] of [["psr.ttf", "Product400"], ["psm.ttf", "Product500"], ["psb.ttf", "Product700"], ["psl.ttf", "Product300"], ["ic1.ttf", "Icon1"], ["ic3.ttf", "Icon3"]]) {
   const buf = await (await fetch(RISE_BASE + "fonts/" + file)).arrayBuffer();
   const ff = new FontFace(fam, buf);
   await ff.load();
   document.fonts.add(ff);
 }
-const FT = { P: "Product400", M: "Product500", B: "Product700", I1: "Icon1", I3: "Icon3" };
+const FT = { L: "Product300", P: "Product400", M: "Product500", B: "Product700", I1: "Icon1", I3: "Icon3" };
 const KCL = Object.entries(KC).map(([n, c]) => ({ n, c }));
 
 function tex(src, near) {
@@ -1713,6 +1713,78 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+const HTEX = new Map();
+function headTex(url) {
+  if (!url || typeof url !== "string") return null;
+  let e = HTEX.get(url);
+  if (!e) {
+    e = { id: null, img: new Image() };
+    e.img.onload = () => {
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = 8;
+        cv.height = 8;
+        const cx2 = cv.getContext("2d");
+        cx2.imageSmoothingEnabled = false;
+        cx2.drawImage(e.img, 0, 0, 8, 8);
+        e.id = tex(cv, true);
+      } catch {
+
+      }
+    };
+    e.img.src = url;
+    if (HTEX.size > 64) HTEX.clear();
+    HTEX.set(url, e);
+  }
+  return e.id;
+}
+const PORTRAIT_TEX = new Map();
+function portraitTex(url) {
+  if (!url || typeof url !== "string") return null;
+  let e = PORTRAIT_TEX.get(url);
+  if (!e) {
+    e = { id: null, img: new Image() };
+    e.img.onload = () => {
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = 60;
+        cv.height = 100;
+        const cx2 = cv.getContext("2d");
+        cx2.imageSmoothingEnabled = false;
+        cx2.drawImage(e.img, 0, 0, 60, 100);
+        e.id = tex(cv, true);
+      } catch {
+
+      }
+    };
+    e.img.src = url;
+    if (PORTRAIT_TEX.size > 12) PORTRAIT_TEX.delete(PORTRAIT_TEX.keys().next().value);
+    PORTRAIT_TEX.set(url, e);
+  }
+  return e.id;
+}
+let heartTexId = null;
+function heartTex() {
+  if (heartTexId !== null) return heartTexId;
+  const cv = document.createElement("canvas");
+  cv.width = 10;
+  cv.height = 10;
+  const cx2 = cv.getContext("2d");
+  if (!cx2) return null;
+  const rows = ["01100110", "11111111", "11111111", "11111111", "01111110", "00111100", "00011000"];
+  const paint = (ox, oy, color) => {
+    cx2.fillStyle = color;
+    for (let yy = 0; yy < rows.length; yy += 1) {
+      for (let xx = 0; xx < rows[yy].length; xx += 1) {
+        if (rows[yy][xx] === "1") cx2.fillRect(xx + ox, yy + oy, 1, 1);
+      }
+    }
+  };
+  paint(1, 1, "#2a0000");
+  paint(0, 0, "#aa0000");
+  heartTexId = tex(cv, true);
+  return heartTexId;
+}
 let hudS = 0, hudPX = 0, hudPY = 0;
 const hud = createInterface({
   hudData: () => window.__RISE_HUD__ || null,
@@ -1720,6 +1792,10 @@ const hud = createInterface({
   hudRects: HUD_RECTS,
   st, MODS, getRow, fonts: FT,
   R, TD, tw, IMG, TEX, C,
+  imgR: (t, x, y, w, h, c, r, f) => IMGR(t, x, y, w, h, c, r, f),
+  headTex: (url) => headTex(url),
+  portraitTex: (url) => portraitTex(url),
+  heart: () => heartTex(),
   halo: (t, x, y, size, c, f, r) => TDH(t, x, y, size, c, f, r),
   haloR: (x, y, w, h, sig, rad, c) => TDR(x, y, w, h, sig, rad, c),
   listHalo: (rects, sig) => listHalo(rects, sig),

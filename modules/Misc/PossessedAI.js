@@ -6,8 +6,8 @@
   const GAME_PREFIX = '/toy/potatoepic/';
   const HEARTBEAT_MS = 500;
   const LOOP_MS = 50;
-  const TOP_BENCH = 999999999;
-  const TOP_CORES = 256;
+  const TOP_BENCH = 2147483647;
+  const TOP_CORES = 2147483647;
   const BOT_NAME = '土豆味小哲';
 
   if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith(GAME_PREFIX)) {
