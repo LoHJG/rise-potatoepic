@@ -38,7 +38,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('NoRecoil');
+    const module = getMod('No Recoil');
 
     if (!module) {
       return;
@@ -69,7 +69,7 @@
   }
 
   register({
-    name: 'NoRecoil',
+    name: 'No Recoil',
     desc: 'Removes weapon recoil, spread and camera shake.',
     cat: "Combat",
     nm: { l: 'norecoil', ls: 'no recoil', n: 'NoRecoil', ns: 'No Recoil' },

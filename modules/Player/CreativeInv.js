@@ -25,7 +25,7 @@
   }
 
   function syncConfig(force = false) {
-    const module = getMod('CreativeInv');
+    const module = getMod('Creative Inv');
 
     if (!module) {
       return;
@@ -57,7 +57,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'CreativeInv',
+    name: 'Creative Inv',
     desc: 'Opens the creative inventory once, then turns itself off.',
     cat: 'Player',
     nm: { l: 'creativeinv', ls: 'creative inv', n: 'CreativeInv', ns: 'Creative Inv' },
@@ -95,7 +95,7 @@
       return;
     }
 
-    const module = getMod('CreativeInv');
+    const module = getMod('Creative Inv');
 
     if (module && typeof setModuleOn === 'function') {
       setModuleOn(module, false);

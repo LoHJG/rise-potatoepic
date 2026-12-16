@@ -32,7 +32,7 @@
   }
 
   function sync(force = false) {
-    const module = getMod('VLTracker');
+    const module = getMod('VL Tracker');
 
     if (!module) {
       return;
@@ -63,7 +63,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'VLTracker',
+    name: 'VL Tracker',
     desc: 'Announces server integrity queries in the chat.',
     cat: 'Misc',
     nm: { l: 'vltracker', ls: 'vltracker', n: 'VLTracker', ns: 'VLTracker' },

@@ -24,7 +24,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('GodMode');
+    const module = getMod('God Mode');
 
     if (!module) {
       return;
@@ -56,7 +56,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'GodMode',
+    name: 'God Mode',
     desc: 'Prevents people from damaging you on some servers',
     cat: 'Player',
     nm: { l: 'godmode', ls: 'god mode', n: 'GodMode', ns: 'God Mode' },

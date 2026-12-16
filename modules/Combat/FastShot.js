@@ -24,7 +24,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('FastShot');
+    const module = getMod('Fast Shot');
 
     if (!module) {
       return;
@@ -58,7 +58,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'FastShot',
+    name: 'Fast Shot',
     desc: 'Increases weapon fire rate.',
     cat: 'Combat',
     nm: { l: 'fastshot', ls: 'fast shot', n: 'FastShot', ns: 'Fast Shot' },

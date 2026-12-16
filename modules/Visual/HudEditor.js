@@ -2,6 +2,12 @@
   'use strict';
 
   const ELEMENTS = ['Keystrokes', 'FPSCounter', 'BPSCounter'];
+  const IMGUI = new Set(['Keystrokes', 'FPSCounter', 'BPSCounter']);
+  const DEFAULTS = {
+    Keystrokes: { x: 100, y: 100, w: 144, h: 144 },
+    FPSCounter: { x: 200, y: 200, w: 90, h: 42 },
+    BPSCounter: { x: 200, y: 246, w: 120, h: 42 }
+  };
 
   if (RISE_GAME === 'potatoepic') {
     ELEMENTS.push('TargetHUD');
@@ -31,9 +37,8 @@
 
   function ensureElements() {
     if (!HUD_ELEMENTS.Keystrokes) {
-      hudElement('Keystrokes', 100, 100, 140, 140);
+      hudElement('Keystrokes', 100, 100, 144, 144);
     }
-
 
     if (ELEMENTS.includes('TargetHUD') && !HUD_ELEMENTS.TargetHUD) {
       hudElement('TargetHUD', 380, 463, 240, 74);
@@ -45,6 +50,37 @@
 
     if (!HUD_ELEMENTS.BPSCounter) {
       hudElement('BPSCounter', 200, 226, 70, 21);
+    }
+  }
+
+  function syncImguiElements(rects) {
+    const scale = K || 1;
+
+    for (const name of ELEMENTS) {
+      if (!IMGUI.has(name)) {
+        continue;
+      }
+
+      const element = HUD_ELEMENTS[name];
+
+      if (!element) {
+        continue;
+      }
+
+      if (drag && drag.name === name) {
+        continue;
+      }
+
+      const base = DEFAULTS[name];
+      const layout = HUD_LAYOUT[name] || base;
+      const rect = rects ? rects[name] : null;
+      const w = rect && Number(rect.w) > 0 ? Number(rect.w) : base.w;
+      const h = rect && Number(rect.h) > 0 ? Number(rect.h) : base.h;
+
+      element.x = (Number(layout.x) || 0) / scale;
+      element.y = (Number(layout.y) || 0) / scale;
+      element.w = w / scale;
+      element.h = h / scale;
     }
   }
 
@@ -62,7 +98,7 @@
   }
 
   function draw(dt) {
-    const module = getMod('HudEditor');
+    const module = getMod('HUD Editor');
     const active = Boolean(module?.on);
 
     if (active !== S.hudEditor) {
@@ -74,6 +110,10 @@
     }
 
     ensureElements();
+
+    const rects = window.__riseBridge?.getHudRects ? window.__riseBridge.getHudRects() : null;
+
+    syncImguiElements(rects);
 
     ctx.save();
     ctx.scale(K, K);
@@ -139,7 +179,12 @@
 
         element.x = clamp(x, 0, Math.max(0, AW - element.w));
         element.y = clamp(y, 0, Math.max(0, AH - element.h));
-        HUD_LAYOUT[drag.name] = { x: element.x, y: element.y };
+
+        if (IMGUI.has(drag.name)) {
+          HUD_LAYOUT[drag.name] = { x: element.x * K, y: element.y * K };
+        } else {
+          HUD_LAYOUT[drag.name] = { x: element.x, y: element.y };
+        }
       }
     } else if (drag && !S.down[0]) {
       drag = null;
@@ -148,20 +193,6 @@
     if (!S.down[0] && wasDragging) {
       hudSave();
       wasDragging = false;
-    }
-
-    const rects = window.__riseBridge?.getHudRects ? window.__riseBridge.getHudRects() : null;
-
-    if (rects) {
-      for (const name of ['FPSCounter', 'BPSCounter']) {
-        const rect = rects[name];
-        const element = HUD_ELEMENTS[name];
-
-        if (rect && element) {
-          element.w = Math.max(20, rect.w);
-          element.h = Math.max(10, rect.h);
-        }
-      }
     }
 
     for (const name of ELEMENTS) {
@@ -184,7 +215,7 @@
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!getMod('HudEditor')?.on) {
+    if (!getMod('HUD Editor')?.on) {
       return;
     }
 
@@ -214,12 +245,12 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      setModuleOn(getMod('HudEditor'), false);
+      setModuleOn(getMod('HUD Editor'), false);
     }
   }, true);
 
   register({
-    name: 'HudEditor',
+    name: 'HUD Editor',
     desc: 'Shows the hud editor on screen',
     cat: 'Visual',
     nm: { l: 'hudeditor', ls: 'hud editor', n: 'HudEditor', ns: 'Hud Editor' },

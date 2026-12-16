@@ -22,7 +22,7 @@
   }
 
   function syncConfig(force = false) {
-    const module = getMod('DeviceSpoof');
+    const module = getMod('Device Spoof');
 
     if (!module) {
       return;
@@ -52,7 +52,7 @@
   }
 
   register({
-    name: 'DeviceSpoof',
+    name: 'Device Spoof',
     desc: 'Spoofs all ur ids',
     cat: 'Misc',
     nm: { l: 'devicespoof', ls: 'device spoof', n: 'DeviceSpoof', ns: 'Device Spoof' },

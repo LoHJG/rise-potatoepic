@@ -506,6 +506,76 @@ export function createInterface(H) {
     HR[name] = { x, y, w, h };
   }
 
+  const KS = new Map();
+
+  const ksAnim = (id) => {
+    let a = KS.get(id);
+
+    if (!a) {
+      a = riseAnim('linear', 200);
+      KS.set(id, a);
+    }
+
+    return a;
+  };
+
+  function keyStrokes() {
+    const lay0 = HL();
+    const pos = lay0['Key Strokes'] || lay0.Keystrokes || { x: 100, y: 100 };
+    const x0 = Number(pos.x) || 0;
+    const y0 = Number(pos.y) || 0;
+    const box = 22 * HUDK;
+    const step = 25 * HUDK;
+    const wide = 72 * HUDK;
+    const spaceOn = !!modVal('Key Strokes', 'Space', 1);
+    const keys = HD().keys || {};
+    const now = performance.now();
+    const bgA = Number(lay.bgA) || 150;
+    const downA = Math.min(bgA * 1.4, 150);
+    const shA = 190 / 255;
+    const rd = lay.round;
+    const font = 20 * HUDK;
+    const fontH = LH(font);
+    const theme = themeC();
+    const list = [
+      ['w', 'W', step, 0, box, box],
+      ['a', 'A', 0, step, box, box],
+      ['d', 'D', step * 2, step, box, box],
+      ['s', 'S', step, step, box, box]
+    ];
+
+    if (spaceOn) list.push(['space', 'Space', 0, step * 2, wide, box]);
+
+    HR['Key Strokes'] = { x: x0, y: y0, w: wide, h: wide };
+    HR.Keystrokes = HR['Key Strokes'];
+
+    const items = list.map(([id, label, ox, oy, w, h]) => {
+      const held = keys[id] !== undefined ? keys[id] : keys[label] !== undefined ? keys[label] : keys[id.toUpperCase()];
+
+      return { id, label, x: x0 + ox, y: y0 + oy, w, h, alpha: riseQ(ksAnim(id), held ? downA : bgA, now) };
+    });
+
+    if (lay.sh) {
+      for (const k of items) {
+        H.bloom(k.x + 0.5, k.y + 0.5, k.w - 1, k.h - 1, lay.bloom, rd, C(0, 0, 0, shA));
+      }
+    }
+
+    if (lay.sh) {
+      for (const k of items) {
+        frostPage(k.x, k.y, k.w, k.h, rd);
+      }
+    }
+
+    for (const k of items) {
+      H.R(k.x, k.y, k.w, k.h, C(0, 0, 0, k.alpha / 255), rd);
+
+      const labelW = H.tw(k.label, font, FT.P);
+
+      H.TD(k.label, k.x + k.w * 0.5 - labelW * 0.5, k.y + (k.h - fontH) / 2 + 3 * HUDK, font, col(theme[0]), FT.P);
+    }
+  }
+
   function tags() {
     const data = HD();
     const store = data.nametags;
@@ -698,6 +768,7 @@ export function createInterface(H) {
 
     if (modOn('FPS Counter')) counter('FPSCounter', 'FPS Counter', 'FPS', String(Math.round(Number(HD().fps) || 0)));
     if (modOn('BPS Counter')) counter('BPSCounter', 'BPS Counter', 'BPS', String(HD().bps || '0.00'));
+    if (modOn('Key Strokes')) keyStrokes();
     if (modOn('Name Tags')) tags();
 
     H.restore();

@@ -24,7 +24,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('InfAmmo');
+    const module = getMod('Inf Ammo');
 
     if (!module) {
       return;
@@ -56,7 +56,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'InfAmmo',
+    name: 'Inf Ammo',
     desc: 'Infinite magazine and reserve ammunition.',
     cat: 'Combat',
     nm: { l: 'infammo', ls: 'inf ammo', n: 'InfAmmo', ns: 'Inf Ammo' },

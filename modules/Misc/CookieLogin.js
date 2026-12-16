@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const MODULE = 'CookieLogin';
+  const MODULE = 'Cookie Login';
   let input = null;
   let busy = false;
   let cancelTimer = 0;

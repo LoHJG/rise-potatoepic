@@ -31,7 +31,7 @@
   }
 
   function syncConfig(force = false) {
-    const module = getMod('TEST');
+    const module = getMod('Test');
 
     if (!module) {
       return;
@@ -76,7 +76,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'TEST',
+    name: 'Test',
     desc: '(Dev) Testing module for Rise Developers',
     cat: 'Misc',
     nm: { l: 'test', ls: 'test', n: 'TEST', ns: 'TEST' },

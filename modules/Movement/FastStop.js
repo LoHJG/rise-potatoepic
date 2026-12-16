@@ -23,7 +23,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('FastStop');
+    const module = getMod('Fast Stop');
 
     if (!module) {
       return;
@@ -52,7 +52,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'FastStop',
+    name: 'Fast Stop',
     desc: 'Stops movement instantly on key release.',
     cat: 'Movement',
     nm: { l: 'faststop', ls: 'fast stop', n: 'FastStop', ns: 'Fast Stop' },

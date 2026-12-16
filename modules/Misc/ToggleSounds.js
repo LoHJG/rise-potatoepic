@@ -17,13 +17,13 @@
   };
 
   function setting(name, fallback) {
-    const module = getMod('ToggleSounds');
+    const module = getMod('Toggle Sounds');
     const value = module?.settings.find((entry) => entry.n === name);
     return value ? value.v : fallback;
   }
 
   document.addEventListener('rise:module-toggle', (event) => {
-    const module = getMod('ToggleSounds');
+    const module = getMod('Toggle Sounds');
 
     if (!module?.on || !event.detail?.name) {
       return;
@@ -52,7 +52,7 @@
   });
 
   register({
-    name: 'ToggleSounds',
+    name: 'Toggle Sounds',
     desc: 'Plays a sound on module toggle',
     cat: 'Misc',
     nm: { l: 'togglesounds', ls: 'toggle sounds', n: 'ToggleSounds', ns: 'Toggle Sounds' },

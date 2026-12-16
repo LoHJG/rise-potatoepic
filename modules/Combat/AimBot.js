@@ -42,7 +42,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('AimBot');
+    const module = getMod('Aim Bot');
 
     if (!module) {
       return;
@@ -81,7 +81,7 @@
   }
 
   register({
-    name: 'AimBot',
+    name: 'Aim Bot',
     desc: 'Assists you in aiming',
     cat: "Ghost",
     nm: { l: 'aimbot', ls: 'aim bot', n: 'AimBot', ns: 'Aim Bot' },

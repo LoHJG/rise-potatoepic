@@ -42,7 +42,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('TriggerBot');
+    const module = getMod('Trigger Bot');
 
     if (!module) {
       return;
@@ -79,7 +79,7 @@
   }
 
   register({
-    name: 'TriggerBot',
+    name: 'Trigger Bot',
     desc: 'Automatically fires when an enemy is under the crosshair.',
     cat: "Combat",
     nm: { l: 'triggerbot', ls: 'trigger bot', n: 'TriggerBot', ns: 'Trigger Bot' },

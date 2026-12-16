@@ -41,7 +41,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('KillAura');
+    const module = getMod('Kill Aura');
 
     if (!module) {
       return;
@@ -121,7 +121,7 @@
   ];
 
   register({
-    name: 'KillAura',
+    name: 'Kill Aura',
     desc: 'Automatically attacks nearby entities',
     cat: "Combat",
     nm: { l: 'killaura', ls: 'kill aura', n: 'KillAura', ns: 'Kill Aura' },

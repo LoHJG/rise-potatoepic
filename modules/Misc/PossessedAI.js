@@ -37,7 +37,7 @@
   }
 
   function syncConfig(force = false) {
-    const module = getMod('PossessedAI');
+    const module = getMod('Possessed AI');
 
     if (!module) {
       return;
@@ -73,7 +73,7 @@
 
   register({
     game: 'potatoepic',
-    name: 'PossessedAI',
+    name: 'Possessed AI',
     desc: 'Possesses a same-team AI bot while keeping your own body silent.',
     cat: 'Misc',
     nm: { l: 'possessedai', ls: 'possessedai', n: 'PossessedAI', ns: 'PossessedAI' },

@@ -32,13 +32,13 @@
   }
 
   function setting(name, fallback) {
-    const module = getMod('KillSound');
+    const module = getMod('Kill Sound');
     const value = module?.settings.find((entry) => entry.n === name);
     return value ? value.v : fallback;
   }
 
   function syncConfig() {
-    const module = getMod('KillSound');
+    const module = getMod('Kill Sound');
 
     if (!module) {
       return;
@@ -83,7 +83,7 @@
       return;
     }
 
-    const module = getMod('KillSound');
+    const module = getMod('Kill Sound');
 
     if (!module?.on) {
       return;
@@ -111,7 +111,7 @@
   });
 
   register({
-    name: 'KillSound',
+    name: 'Kill Sound',
     desc: 'Plays a sound when you kill an enemy.',
     cat: 'Misc',
     nm: { l: 'killsound', ls: 'kill sound', n: 'KillSound', ns: 'Kill Sound' },

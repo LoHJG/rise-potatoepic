@@ -22,7 +22,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('UIDSpoof');
+    const module = getMod('UID Spoof');
     if (!module) {
       return;
     }
@@ -43,7 +43,7 @@
   }
 
   register({
-    name: 'UIDSpoof',
+    name: 'UID Spoof',
     desc: 'Spoofs the online UID and disables the Potato login gate.',
     cat: 'Misc',
     nm: { l: 'uidspoof', ls: 'uid spoof', n: 'UIDSpoof', ns: 'UID Spoof' },

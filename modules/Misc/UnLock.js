@@ -25,7 +25,7 @@
   }
 
   function syncConfig() {
-    const module = getMod('UnLock');
+    const module = getMod('Unlock');
 
     if (!module) {
       return;
@@ -56,7 +56,7 @@
   }
 
   register({
-    name: 'UnLock',
+    name: 'Unlock',
     desc: 'Unlocks gated weapons and cosmetics.',
     cat: 'Misc',
     nm: { l: 'unlock', ls: 'un lock', n: 'UnLock', ns: 'Un Lock' },
