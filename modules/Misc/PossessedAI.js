@@ -427,6 +427,43 @@
       return types === 1 && numbers === 1 && nested <= 1;
     }
 
+    function isDamageReportMessage(message) {
+      if (!message || typeof message !== 'object' || Array.isArray(message)) {
+        return false;
+      }
+
+      const keys = Object.keys(message);
+
+      if (keys.length < 4 || keys.length > 8) {
+        return false;
+      }
+
+      let tag = false;
+      let numbers = 0;
+      let bools = 0;
+      let arrays = 0;
+
+      for (const key of keys) {
+        const value = message[key];
+
+        if (value === 'zh' || value === 'zb') {
+          tag = true;
+        } else if (typeof value === 'number') {
+          numbers += 1;
+        } else if (typeof value === 'boolean') {
+          bools += 1;
+        } else if (value === null || typeof value === 'string') {
+
+        } else if (Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === 'number')) {
+          arrays += 1;
+        } else {
+          return false;
+        }
+      }
+
+      return tag && numbers === 1 && bools === 1 && arrays <= 3;
+    }
+
     function isPositionPacket(message) {
       if (!message || typeof message !== 'object' || Array.isArray(message)) {
         return false;
@@ -603,6 +640,12 @@
             if (JSON.stringify(message) !== before) {
               changed = true;
             }
+          }
+
+          if (!message.bot && isDamageReportMessage(message)) {
+            message.bot = 1;
+            message.by = target;
+            changed = true;
           }
         }
 
