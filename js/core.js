@@ -50,7 +50,7 @@ function buildModules(){
     on:false, cAnim:0, cScale:0, showSettings:false, animList:0, key:m.key||0,
     settings:[{t:'b',n:'Visible',d:'Whether the module is visible in the Arraylist',v:1,bs:1,
                sliderEase:0,enumSlide:0,enumExtended:false,isDragging:false,vis:true}]
-      .concat((m.settings||[]).map(s=>({...s,bs:s.t==='b'?s.v:0,sliderEase:0,enumSlide:0,enumExtended:false,isDragging:false,vis:true}))),
+      .concat((m.settings||[]).map(s=>({...s,def:s.v,bs:s.t==='b'?s.v:0,sliderEase:0,enumSlide:0,enumExtended:false,isDragging:false,vis:true}))),
     anim:0, onEnable:m.onEnable||function(){}, onRender:m.onRender||null, renderOrder:m.renderOrder||0,
     defaultOn:!!m.defaultOn, onInit:m.onInit||null
   }));

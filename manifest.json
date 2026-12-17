@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Rise",
   "short_name": "Rise",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Rise utilities for Potato Epic.",
   "minimum_chrome_version": "111",
   "icons": {
@@ -103,6 +103,7 @@
       ],
       "js": [
         "extension/native-guard.js",
+        "extension/potato-chat-commands.js",
         "extension/potato-game-bridge.js",
         "extension/creative-legacy.js",
         "modules/Visual/ESP.js",

@@ -118,6 +118,7 @@
       lines: Array.isArray(data.lines) ? data.lines : [],
       open: Boolean(data.open),
       openedFor: Number(data.openedFor) || 0,
+      prefix: typeof data.prefix === 'string' ? data.prefix : '',
       input: String(data.input || ''),
       focused: Boolean(data.focused),
       t: performance.now()
@@ -194,6 +195,69 @@
 
     function noopChat() {}
 
+    function chatScreenClass() {
+      try {
+        if (typeof ChatScreen !== 'undefined' && ChatScreen) {
+          return ChatScreen;
+        }
+      } catch {
+
+      }
+
+      try {
+        return window.eval('typeof ChatScreen !== "undefined" ? ChatScreen : null');
+      } catch {
+
+      }
+
+      return null;
+    }
+
+    function wrapChatScreenDraw() {
+      try {
+        const cls = chatScreenClass();
+
+        if (!cls || !cls.prototype) {
+          return;
+        }
+
+        const proto = cls.prototype;
+        const wrapper = proto.__riseDrawWrapper;
+
+        if (wrapper && proto.draw === wrapper) {
+          return;
+        }
+
+        if (typeof proto.draw !== 'function') {
+          return;
+        }
+
+        const orig = proto.draw;
+
+        if (wrapper) {
+          proto.__riseDrawOrig = orig;
+          proto.draw = wrapper;
+          return;
+        }
+
+        const wrapped = function riseChatScreenDraw(...args) {
+          if (enabled) {
+            return;
+          }
+
+          const current = proto.__riseDrawOrig;
+          return typeof current === 'function' ? current.apply(this, args) : undefined;
+        };
+
+        proto.__riseDrawWrapper = wrapped;
+        proto.__riseDrawOrig = orig;
+        proto.draw = wrapped;
+      } catch {
+
+      }
+    }
+    setInterval(wrapChatScreenDraw, 250);
+
     function hideVanilla() {
       if (!style.isConnected && document.head) {
         document.head.append(style);
@@ -265,11 +329,19 @@
 
         const born = Number(item.t) || 0;
 
+        const parts = Array.isArray(item.parts)
+          ? item.parts.map((part) => [
+            String(part && part[0] !== undefined && part[0] !== null ? part[0] : ''),
+            part && typeof part[1] === 'string' && part[1] ? part[1] : null
+          ])
+          : null;
+
         lines.push({
           t: born,
           at: Date.now() - Math.max(0, performance.now() - (born || performance.now())),
           text,
-          color: colorOf(item.color)
+          color: colorOf(item.color),
+          parts
         });
       }
 
@@ -304,6 +376,7 @@
           lines: data.lines,
           open: data.open,
           openedFor: data.openedFor,
+          prefix: 'Rise » ',
           input: data.input.slice(0, 200),
           focused: data.focused
         }, '*');
@@ -331,6 +404,7 @@
 
       if (enabled) {
         hideVanilla();
+        wrapChatScreenDraw();
 
         if (!timer) {
           timer = setInterval(loop, 33);
@@ -350,6 +424,7 @@
             lines: [],
             open: false,
             openedFor: 0,
+            prefix: 'Rise » ',
             input: '',
             focused: false
           }, '*');
@@ -403,5 +478,7 @@
     if (proto.drawChat !== noopChat) {
       proto.__riseDrawChat = originalDrawChat;
     }
+
+    wrapChatScreenDraw();
   }
 })();

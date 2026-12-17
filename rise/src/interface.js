@@ -1499,7 +1499,6 @@ export function createInterface(H) {
   const CHAT_WORDS = ['billionaire2', 'billionaire', 'vantage'];
   const lerpC = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
-  const chatShadow = (c) => [c[0] >> 2, c[1] >> 2, c[2] >> 2];
 
   function chatGradient(str, x, y, size) {
     const c = themeC();
@@ -1513,7 +1512,6 @@ export function createInterface(H) {
       const f = (Math.sin(now * 0.005 + (i / n) * Math.PI * 2) + 1) * 0.5;
       const rgb = lerpC(a, b, f);
 
-      H.TD(str[i], cx + 1, y + 1, size, col(chatShadow(rgb)), FT.P);
       H.TD(str[i], cx, y, size, col(rgb), FT.P);
       cx += H.tw(str[i], size, FT.P);
     }
@@ -1521,53 +1519,67 @@ export function createInterface(H) {
     return cx - x;
   }
 
-  function chatLine(text, color, x, y, size, clientPrefix) {
-    let body = String(text);
+  function chatHexRgb(hex) {
+    if (typeof hex !== 'string') return null;
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return null;
+    const v = m[1];
+    return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+  }
+  function chatRunText(body, color, x, y, size) {
     let tx = x;
-    const prefix = body.startsWith(clientPrefix) ? clientPrefix : body.startsWith('[Rise] ') ? '[Rise] ' : '';
-
-    if (prefix) {
-      tx += chatGradient(prefix, tx, y, size);
-      body = body.slice(prefix.length);
-    }
-
-    if (!body) return;
-
-    H.TD(body, tx + 1, y + 1, size, col(chatShadow(color)), FT.P);
-
     const low = body.toLowerCase();
     let hit = -1;
     let word = null;
-
     for (const w of CHAT_WORDS) {
       const p = low.indexOf(w);
-
       if (p !== -1) {
         hit = p;
         word = w;
         break;
       }
     }
-
     if (hit < 0) {
       H.TD(body, tx, y, size, col(color), FT.P);
-      return;
+      return tx + H.tw(body, size, FT.P);
     }
-
     const head = body.slice(0, hit);
     const mid = body.slice(hit, hit + word.length);
     const tail = body.slice(hit + word.length);
-
     if (head) {
       H.TD(head, tx, y, size, col(color), FT.P);
       tx += H.tw(head, size, FT.P);
     }
-
     tx += chatGradient(mid, tx, y, size);
-
-    if (tail) H.TD(tail, tx, y, size, col(color), FT.P);
+    if (tail) {
+      H.TD(tail, tx, y, size, col(color), FT.P);
+      tx += H.tw(tail, size, FT.P);
+    }
+    return tx;
   }
-
+  function chatLine(line, color, x, y, size, clientPrefix) {
+    const fallback = Array.isArray(color) ? color : [255, 255, 255];
+    const rawParts = line && Array.isArray(line.parts) && line.parts.length ? line.parts : null;
+    const parts = rawParts || [[line && line.text !== undefined && line.text !== null ? String(line.text) : '', null]];
+    let tx = x;
+    let first = true;
+    for (const part of parts) {
+      const pText = String(part && part[0] !== undefined && part[0] !== null ? part[0] : '');
+      if (!pText) continue;
+      const parsed = part && part[1] !== undefined && part[1] !== null ? chatHexRgb(part[1]) : null;
+      const rgb = parsed || fallback;
+      let body = pText;
+      if (first) {
+        first = false;
+        if (clientPrefix && body.startsWith(clientPrefix)) {
+          tx += chatGradient(clientPrefix, tx, y, size);
+          body = body.slice(clientPrefix.length);
+          if (!body) continue;
+        }
+      }
+      tx = chatRunText(body, rgb, tx, y, size);
+    }
+  }
   function chat() {
     const store = HD().chat;
     if (!store) return;
@@ -1583,7 +1595,7 @@ export function createInterface(H) {
     const hideSource = !!modVal('Chat', 'Hide Player Source Messages', 0);
     const lineHeight = MCFH;
     const size = MCFS;
-    const clientPrefix = typeof store.prefix === 'string' && store.prefix ? store.prefix : '[Rise] ';
+    const clientPrefix = typeof store.prefix === 'string' && store.prefix ? store.prefix : 'Rise » ';
     const round = Math.max(0, Number((IF && gv(IF, 'roundingRadius')) || 5));
     const qd = 4.5;
 
@@ -1617,7 +1629,7 @@ export function createInterface(H) {
 
     if (background && height > 0.5) {
       if (riseMode) {
-        H.bloom(x + 1, y + 1, width - 2, height - 2, lay.bloom, round, C(0, 0, 0, 190 / 255));
+        H.bloom(x, y, width, height, lay.bloom, round, C(0, 0, 0, 190 / 255));
         frost(x, y, width, height, round);
         H.R(x, y, width, height, SURFACE(), round);
       } else {
@@ -1664,7 +1676,7 @@ export function createInterface(H) {
 
         const line = visible[index];
 
-        chatLine(line.text, Array.isArray(line.color) ? line.color : [255, 255, 255], x + 5, ty, size, clientPrefix);
+        chatLine(line, Array.isArray(line.color) ? line.color : [255, 255, 255], x + 5, ty, size, clientPrefix);
       }
 
       H.unclip();
@@ -1729,7 +1741,251 @@ export function createInterface(H) {
 
     H.TD('|', caretX, textY - scale, 18 * scale, col([255, 255, 255], caretA), FT.P);
   }
+  function palEllipsis(text, font, fsize, maxW) {
+    const str = String(text === undefined || text === null ? '' : text);
+
+    if (maxW <= 0) {
+      return '';
+    }
+
+    if (H.tw(str, fsize, font) <= maxW) {
+      return str;
+    }
+
+    const dots = '…';
+
+    if (H.tw(dots, fsize, font) > maxW) {
+      return '';
+    }
+
+    let lo = 0;
+    let hi = str.length;
+
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+
+      if (H.tw(str.slice(0, mid) + dots, fsize, font) <= maxW) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    return str.slice(0, lo) + dots;
+  }
+
+  const palCaret = { x: 0, last: 0, opened: 0 };
+
+  function drawPalette() {
+    const P = window.__risePalette;
+    if (!P || typeof P.isOpen !== 'function' || !P.isOpen()) return;
+    let s = null;
+    try {
+      s = P.state();
+    } catch {
+
+    }
+    if (!s || !s.open) return;
+    H.set(1, 0, 0);
+    try {
+      const PK = Math.max(1, Math.min(4, Number(s.scale) || 2));
+      const F = HUDK;
+      const anim = Math.max(0, Math.min(1, Number(s.anim) || 0));
+      const th = themeC();
+      const accA = th[0] || [255, 80, 160];
+      const accB = th[1] || accA;
+      const px = Number(s.panelX) || 0;
+      const py = Number(s.panelY) || 0;
+      const pw = Number(s.panelW) || 0;
+      const ph = Number(s.panelH) || 0;
+      const rd = 10 * PK;
+      if (lay.sh) {
+        H.frost(px, py, pw, ph, lay.blurR * (lay.S || 1), rd);
+        H.bloom(px, py, pw, ph, lay.bloom, (rd / PK + 2) * PK, C(0, 0, 0, 190 / 255));
+      }
+      H.R(px - 3 * PK, py - 3 * PK, pw + 6 * PK, ph + 6 * PK, C(0, 0, 0, (43 / 255) * anim), (rd / PK + 2) * PK);
+      H.R(px, py, pw, ph, C(0, 0, 0, 115 / 255), rd);
+      if (H.gradOutline) {
+        H.gradOutline(px, py, pw, ph, rd, PK, [accA, accB], (52.5 / 255) * anim);
+      } else {
+        H.rs(px, py, pw, ph, col([(accA[0] + accB[0]) / 2, (accA[1] + accB[1]) / 2, (accA[2] + accB[2]) / 2], (52.5 / 255) * anim), rd, PK);
+      }
+      const inRect = s.input || { x: px + 11.5 * PK, y: py + 6.9 * PK, w: pw + PK - 24 * PK, h: LH(20 * F) };
+      const inX = Number(inRect.x) || 0;
+      const inY = Number(inRect.y) || 0;
+      const inW = Math.max(1, Number(inRect.w) || 1);
+      const inFont = 20 * F;
+      const text = String(s.text === undefined || s.text === null ? '' : s.text);
+      const caret = Math.max(0, Math.min(text.length, Number(s.caret) || 0));
+      if (!text) {
+        H.TD(String(s.placeholder || ''), inX, inY, inFont, C(255, 255, 255, (s.focused ? 0.3 : 0.2) * anim), FT.P);
+      } else {
+        let start = caret;
+        while (start > 0 && H.tw(text.slice(start - 1, caret), inFont, FT.P) < inW) start -= 1;
+        let shown = text.slice(start);
+        while (shown.length && H.tw(shown, inFont, FT.P) > inW) shown = shown.slice(0, -1);
+        H.TD(shown, inX, inY, inFont, C(255, 255, 255, anim), FT.P);
+        if (s.focused) {
+          const target = H.tw(text.slice(start, caret), inFont, FT.P) - 2 * PK;
+          const nowC = performance.now();
+          if (palCaret.opened !== Number(s.openedAt) || target < 0) {
+            palCaret.opened = Number(s.openedAt);
+            palCaret.x = target;
+            palCaret.last = nowC;
+          } else {
+            const el = Math.max(0, Math.min(500, nowC - palCaret.last));
+            palCaret.last = nowC;
+            palCaret.x += (target - palCaret.x) * (1 - Math.pow(19 / 20, el));
+          }
+          const blink = (Math.sin(nowC / 150) + 1) / 2;
+          H.TD('|', inX + palCaret.x + 1 * PK, inY - 1 * PK, inFont, C(255, 255, 255, blink * anim), FT.P);
+        }
+      }
+      const ghost = String(s.ghost || '');
+      if (ghost) {
+        H.TD(ghost, inX + H.tw(text, inFont, FT.P), inY, inFont, C(255, 255, 255, (120 / 255) * anim), FT.P);
+      }
+      const hintFont = 12 * F;
+      H.TD(String(s.hint || ''), px + 7.5 * PK, py + 38.5 * PK, hintFont, C(255, 255, 255, (155 / 255) * anim), FT.P);
+      const lx = Number(s.listX) || 0;
+      const ly = Number(s.listY) || 0;
+      const lw = Number(s.listW) || 0;
+      const lh = Number(s.listH) || 0;
+      H.R(lx, ly, lw, lh, C(0, 0, 0, (45 / 255) * anim), 8 * PK);
+      H.clip(lx, ly, lw, lh);
+      const rows = Array.isArray(s.rows) ? s.rows : [];
+      const n = rows.length;
+      const step = 30 * PK;
+      const rh = 28 * PK;
+      const top = ly + 5 * PK + (Number(s.scroll) || 0);
+      const nameFont = 17 * F;
+      const descFont = 13 * F;
+      const nameH = LH(nameFont);
+      const descH = LH(descFont);
+      const rowInset = 6 * PK;
+      const rowPad = 8 * PK;
+      const gap = 10 * PK;
+      const one = PK;
+      for (let i = 0; i < n; i += 1) {
+        const ry = top + i * step;
+        if (ry + rh < ly || ry > ly + lh) continue;
+        const selected = i === s.sel;
+        const hovered = i === s.hover;
+        const n6 = selected ? 95 : hovered ? 60 : 38;
+        const d10 = n > 1 ? 1 - (i / (n - 1)) * 0.35 : 1;
+        const bgA = Math.round(n6 * d10 * anim);
+        H.R(lx + rowInset, ry, lw - rowInset * 2, rh, C(255, 255, 255, bgA / 255), 6 * PK);
+        const row = rows[i];
+        if (!row) continue;
+        const rx = lx + rowInset + rowPad;
+        const ty = ry + (rh - nameH) / 2;
+        const dy = ty + nameH - descH - one;
+        if (row.kind === 'prev') {
+          if (selected) {
+            if (H.gradOutline) {
+              H.gradOutline(lx + rowInset, ry, lw - rowInset * 2, rh, 6 * PK, PK, [accA, accB], (70 / 255) * anim);
+            } else {
+              H.rs(lx + rowInset, ry, lw - rowInset * 2, rh, col(accA, (70 / 255) * anim), 6 * PK, PK);
+            }
+          }
+          const meta = String(s.prevMeta || 'Previous command');
+          const mw = H.tw(meta, descFont, FT.P);
+          const metaX = lx + lw - rowInset - rowPad - mw;
+          const maxText = Math.max(0, metaX - rx - gap);
+          const label = palEllipsis(row.line, FT.M, nameFont, maxText);
+          H.TD(label, rx, ty, nameFont, C(255, 255, 255, anim), FT.M);
+          H.TD(meta, metaX, dy, descFont, C(255, 255, 255, (165 / 255) * anim), FT.P);
+          continue;
+        }
+        if (row.kind === 'sug') {
+          const meta = String(s.suggestedMeta || 'Suggested');
+          const mw = H.tw(meta, descFont, FT.P);
+          const metaX = lx + lw - rowInset - rowPad - mw;
+          const maxText = Math.max(0, metaX - rx - gap);
+          const label = palEllipsis(row.line, FT.M, nameFont, maxText);
+          H.TD(label, rx, ty, nameFont, C(255, 255, 255, anim), FT.M);
+          H.TD(meta, metaX, dy, descFont, C(255, 255, 255, (175 / 255) * anim), FT.P);
+          const reason = String(row.reason || '');
+          if (reason) {
+            const tx = rx + H.tw(label, nameFont, FT.M) + gap;
+            const maxReason = Math.max(0, metaX - tx - gap);
+            const rt = palEllipsis(reason, FT.P, descFont, maxReason);
+            if (rt) {
+              H.TD(rt, tx, dy, descFont, C(255, 255, 255, (160 / 255) * anim), FT.P);
+            }
+          }
+          continue;
+        }
+        if (row.kind === 'cmd' && row.entry) {
+          const e = row.entry;
+          const label = '.' + String(e.name || '');
+          H.TD(label, rx, ty, nameFont, C(255, 255, 255, anim), FT.M);
+          let dx = rx + H.tw(label, nameFont, FT.M) + gap;
+          let info = String(e.desc || '');
+          if (e.usage) {
+            info += (info ? '  ' : '') + String(e.usage);
+          }
+          if (info) {
+            H.TD(info, dx, dy, descFont, C(255, 255, 255, (205 / 255) * anim), FT.P);
+            dx += H.tw(info, descFont, FT.P);
+          }
+          if (e.aliasText) {
+            if (info) {
+              dx += H.tw('  ', descFont, FT.P);
+            }
+            H.TD(String(e.aliasText), dx, dy, descFont, C(255, 255, 255, (155 / 255) * anim), FT.P);
+          }
+          continue;
+        }
+        if (row.kind === 'suggestion' && row.sug) {
+          const g = row.sug;
+          const primary = String(g.primary || '');
+          H.TD(primary, rx, ty, nameFont, C(255, 255, 255, (250 / 255) * anim), FT.M);
+          let dx = rx + H.tw(primary, nameFont, FT.M) + gap;
+          const sdy = ty + nameH - descH;
+          const secondary = String(g.secondary || '');
+          if (secondary) {
+            H.TD(secondary, dx, sdy, descFont, C(255, 255, 255, (220 / 255) * anim), FT.P);
+            dx += H.tw(secondary, descFont, FT.P);
+          }
+          if (g.meta) {
+            if (secondary) {
+              dx += H.tw('  ', descFont, FT.P);
+            }
+            H.TD(String(g.meta), dx, sdy, descFont, C(255, 255, 255, (155 / 255) * anim), FT.P);
+          }
+        }
+      }
+      if (n === 0) {
+        const ef = 15 * F;
+        const txt = String(s.empty || '');
+        const ew = H.tw(txt, ef, FT.P);
+        H.TD(txt, lx + lw / 2 - ew / 2, ly + lh / 2 - LH(ef) / 2, ef, C(255, 255, 255, (180 / 255) * anim), FT.P);
+      }
+      H.unclip();
+      const maxScroll = Number(s.maxScroll) || 0;
+      if (maxScroll > 0) {
+        const hh = Math.max(1, lh - 12 * PK);
+        const tF = -maxScroll;
+        const tE = Number(s.scroll) || 0;
+        const d0 = (tF - tE) / tF;
+        const d1 = hh - tF / (tF - hh) * hh;
+        if (d1 < hh) {
+          H.R(lx + lw - 4 * PK, ly + 6 * PK + hh * d0 - d1 * d0, PK, d1, C(255, 255, 255, 60 / 255), 0.5 * PK);
+        }
+      }
+      if (s.status && Number(s.statusAlpha) > 0) {
+        const sf = 13 * F;
+        const sc = Array.isArray(s.statusColor) ? s.statusColor : [255, 90, 90];
+        const sa = Math.max(0, Math.min(1, Number(s.statusAlpha) || 0)) * anim;
+        H.TD(String(s.status), px - 0.5 * PK, py + ph + 0.5 * PK - LH(sf) + 4 * PK, sf, C(sc[0], sc[1], sc[2], sa), FT.M);
+      }
+    } finally {
+      H.restore();
+    }
+  }
   function draw() {
+    drawPalette();
     if (!IF || !IF._on) return;
     
     if (H.inGame && !H.inGame()) return;

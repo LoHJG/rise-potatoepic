@@ -81,7 +81,7 @@
       if (S.binding) {
         const mod = S.binding;
         mod.key = 0;
-        window.Rise?.saveModuleBind?.(mod);
+        window.__riseCommands?.saveModuleBind?.(mod);
         S.binding = null;
         detail.handled = true;
         return;

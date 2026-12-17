@@ -158,11 +158,12 @@
 
   function interfaceModule() {
     const saved = readJson(INTERFACE_KEY, {});
-    const values = interfaceValues().map((value) => (
-      Object.prototype.hasOwnProperty.call(saved, value.f)
-        ? Object.assign({}, value, { v: sanitizeValue(value, saved[value.f]) })
-        : value
-    ));
+    const values = interfaceValues().map((value) => {
+      const base = Object.assign({}, value, { dv: value.dv !== undefined ? value.dv : value.v });
+      return Object.prototype.hasOwnProperty.call(saved, value.f)
+        ? Object.assign(base, { v: sanitizeValue(value, saved[value.f]) })
+        : base;
+    });
     const on = Object.prototype.hasOwnProperty.call(saved, '__on') && !saved.__on ? 0 : 1;
 
     return {
@@ -213,6 +214,7 @@
       data.cls = 'NumberValue';
       data.t = 'n';
       data.v = Number(setting.v) || 0;
+      data.dv = Number(setting.def !== undefined ? setting.def : setting.v) || 0;
       data.mn = Number(setting.min) || 0;
       data.mx = Number(setting.max) || 10;
       data.s = Number(setting.step) || 1;
@@ -222,6 +224,9 @@
       data.a = Number(setting.v) || 0;
       data.b = Number(setting.v) || 0;
       data.v = Number(setting.v) || 0;
+      const rangeDef = setting.def !== undefined ? setting.def : setting.v;
+      data.dlo = Number(Array.isArray(rangeDef) ? rangeDef[0] : rangeDef) || 0;
+      data.dhi = Number(Array.isArray(rangeDef) ? rangeDef[1] : rangeDef) || 0;
       data.mn = Number(setting.min) || 0;
       data.mx = Number(setting.max) || 10;
       data.s = Number(setting.step) || 1;
@@ -587,6 +592,7 @@
 
   
   let lastOpen = null;
+  let lastPalette = false;
 
   
   function pushOpen() {
@@ -617,7 +623,15 @@
 
     pushOpen();
 
-    if (S.open) {
+    const palette = Boolean(window.__risePalette && window.__risePalette.isOpen && window.__risePalette.isOpen());
+    const active = Boolean(S.open || palette);
+
+    if (palette !== lastPalette) {
+      lastPalette = palette;
+      pushCursorRelease(active);
+    }
+
+    if (active) {
       if (hideTimer) {
         clearTimeout(hideTimer);
         hideTimer = 0;

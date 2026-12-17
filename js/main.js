@@ -21,7 +21,7 @@ window.addEventListener('keydown',e=>{
   if(!document.getElementById('rise-root')) return;
   if(e.key==='Escape'){
     e.preventDefault();
-    if(S.binding){ S.binding.key=e.key==='Escape'?0:(e.code||e.key); if(window.Rise?.saveModuleBind) window.Rise.saveModuleBind(S.binding); S.binding=null; return; }
+    if(S.binding){ S.binding.key=e.key==='Escape'?0:(e.code||e.key); if(window.__riseCommands?.saveModuleBind) window.__riseCommands.saveModuleBind(S.binding); S.binding=null; return; }
     if(S.bindBool){ S.bindBool.key=e.keyCode===27?0:e.keyCode; S.bindBool=null; return; }
     if(S.picker){ S.picker=null; return; }
     if(S.open){ S.open=false; return; }

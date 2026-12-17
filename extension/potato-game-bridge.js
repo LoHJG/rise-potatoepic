@@ -2135,7 +2135,7 @@
       if (ui && Array.isArray(ui.chat)) {
         ui.chat.push({
           t: performance.now(),
-          text: '[Rise] failed VL x' + vlCount,
+          text: 'Rise » failed VL x' + vlCount,
           color: '#FFFFFF'
         });
       }

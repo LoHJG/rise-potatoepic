@@ -695,6 +695,52 @@ function grad(cols, w) {
   GC.set(key, e);
   return e;
 }
+function gradRect(x, y, w, h, cols, r, f, a) {
+  const e = grad(cols, Math.max(2, w));
+  D.AddImageRounded(e, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), CB([255, 255, 255], a === undefined ? 1 : a), L(r), f);
+}
+function roundRectPath(x, y, w, h, r, seg) {
+  const pts = [];
+  const rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  const corners = [
+    [x + w - rad, y + rad, -Math.PI / 2, 0],
+    [x + w - rad, y + h - rad, 0, Math.PI / 2],
+    [x + rad, y + h - rad, Math.PI / 2, Math.PI],
+    [x + rad, y + rad, Math.PI, Math.PI * 1.5]
+  ];
+  for (const corner of corners) {
+    for (let i = 0; i <= seg; i += 1) {
+      const a = corner[2] + (corner[3] - corner[2]) * (i / seg);
+      pts.push([corner[0] + Math.cos(a) * rad, corner[1] + Math.sin(a) * rad]);
+    }
+  }
+  return pts;
+}
+function gradOutline(x, y, w, h, r, th, cols, alpha) {
+  const seg = 6;
+  const outer = roundRectPath(x, y, w, h, r, seg);
+  const inner = roundRectPath(x + th, y + th, w - th * 2, h - th * 2, Math.max(0, r - th), seg);
+  const n = outer.length;
+  const c1 = cols[0] || [255, 255, 255];
+  const c2 = cols[1] || c1;
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    const mx = (outer[i][0] + outer[j][0]) / 2;
+    const t = Math.max(0, Math.min(1, (mx - x) / Math.max(1, w)));
+    const col = CB([
+      c1[0] + (c2[0] - c1[0]) * t,
+      c1[1] + (c2[1] - c1[1]) * t,
+      c1[2] + (c2[2] - c1[2]) * t
+    ], alpha);
+    D.AddQuadFilled(
+      new ImVec2(X(outer[i][0]), Y(outer[i][1])),
+      new ImVec2(X(outer[j][0]), Y(outer[j][1])),
+      new ImVec2(X(inner[j][0]), Y(inner[j][1])),
+      new ImVec2(X(inner[i][0]), Y(inner[i][1])),
+      col
+    );
+  }
+}
 
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 let ti = THEMES.findIndex((t) => t.id === "BLEND");
@@ -788,7 +834,7 @@ function getRow(m) {
     r.vm = new Map();
     for (const v of m.x || []) {
       const sp = (v.mx - v.mn) || 1;
-      const o = { v, mod: m, on: v.v, lo: v.a, hi: v.b, dv: v.v, dlo: v.a, dhi: v.b, azA: 0, azA2: 0, tl: 0, axp: new Anim(v.v ? 5 : 0, 100, LINEAR), drag: null, hb: v.h || v.p ? 1 : 0, pm: v.p ? v.p[0] : null, pmv: v.pmv || null };
+      const o = { v, mod: m, on: v.v, lo: v.a, hi: v.b, dv: v.dv !== undefined ? v.dv : v.v, dlo: v.dlo !== undefined ? v.dlo : v.a, dhi: v.dhi !== undefined ? v.dhi : v.b, azA: 0, azA2: 0, tl: 0, axp: new Anim(v.v ? 5 : 0, 100, LINEAR), drag: null, hb: v.h || v.p ? 1 : 0, pm: v.p ? v.p[0] : null, pmv: v.pmv || null };
       o.az = Math.min(1, Math.max(0, ((v.v === undefined ? v.mn : v.v) - v.mn) / sp));
       o.az2 = Math.min(1, Math.max(0, ((v.b === undefined ? v.mn : v.b) - v.mn) / sp));
       if (v.e) o.fn = new Function("V", "G", "EQ", "EQ2", "INC", "return (" + v.e + ")");
@@ -1589,10 +1635,8 @@ canvas.addEventListener("mousedown", (e) => {
 
       if (hit) {
         try {
-          if (window.Rise && typeof window.Rise.config === "function") {
-            window.Rise.config("load", hit.name);
-          } else if (typeof window.rise === "function") {
-            window.rise("config load " + hit.name);
+          if (window.__riseCommands && typeof window.__riseCommands.loadConfig === "function") {
+            window.__riseCommands.loadConfig(hit.name);
           }
         } catch {
 
@@ -1688,13 +1732,13 @@ function commitField() {
   const sp = (mx - mn) || 1, cl = (v) => Math.max(mn, Math.min(mx, v));
   if (tgt.t === "n") {
     const v = parseFloat(tgt.buf.trim());
-    o.on = Number.isFinite(v) ? cl(v) : o.dv;
+    o.on = Number.isFinite(v) ? cl(v) : cl(o.dv);
     pushValue(o, o.on);
     o.az = Math.max(0, Math.min(1, (Number(o.on) - mn) / sp));
   } else {
     const ps = tgt.buf.split(" ").filter((z) => z.trim() !== "").map(Number).filter((z) => Number.isFinite(z));
     if (ps.length === 2) { o.lo = cl(Math.min(ps[0], ps[1])); o.hi = cl(Math.max(ps[0], ps[1])); }
-    else { o.lo = o.dlo; o.hi = o.dhi; }
+    else { o.lo = cl(o.dlo); o.hi = cl(o.dhi); }
     o.on = o.lo;
     o.az = Math.max(0, Math.min(1, (o.lo - mn) / sp));
     o.az2 = Math.max(0, Math.min(1, (o.hi - mn) / sp));
@@ -1850,6 +1894,8 @@ const hud = createInterface({
   inGame: () => inGameScreen(),
   blurBg: () => BLANK,
   rs: (x, y, w, h, c, r, th) => RS(x, y, w, h, c, r, th),
+  gradR: (x, y, w, h, cols, r, f, a) => gradRect(x, y, w, h, cols, r, f, a),
+  gradOutline: (x, y, w, h, r, th, cols, a) => gradOutline(x, y, w, h, r, th, cols, a),
   ringR: (x, y, w, h, sig, rad, th, c) => RR(x, y, w, h, sig, rad, th, c),
   bloom: (x, y, w, h, sig, rad, c, solid) => bloom(x, y, w, h, sig, rad, c, solid),
   clip: (x, y, w, h) => CLIP(x, y, w, h),
