@@ -55,6 +55,15 @@
 
     const modeSetting = module.settings.find((entry) => entry.n === 'Attack Mode');
     const modeValue = modeSetting?.vals?.[modeSetting.v];
+    const espSetting = module.settings.find((entry) => entry.n === 'Target ESP Mode');
+    const espValue = espSetting?.vals?.[espSetting.v];
+    const boxSetting = module.settings.find((entry) => entry.n === 'Box Mode');
+    const boxValue = boxSetting?.vals?.[boxSetting.v];
+    const normColor = (value, fallback) => (Array.isArray(value) && value.length >= 3
+      ? value.slice(0, 3).map((v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))))
+      : fallback);
+    const colorA = normColor(typeof themed === 'function' ? themed(0) : null, [255, 80, 160]);
+    const colorB = normColor(typeof themed === 'function' ? themed(600) : null, [120, 180, 255]);
     const config = {
       channel: CHANNEL,
       type: 'config',
@@ -64,7 +73,12 @@
       range: Math.max(0, Math.min(1000, Number(setting(module, 'Range', 20)) || 0)),
       attackThroughWalls: Boolean(setting(module, 'Attack through walls', true)),
       randomAimPoint: Boolean(setting(module, 'Random aim point', false)),
-      moveFix: Boolean(setting(module, 'Move Fix', false))
+      moveFix: Boolean(setting(module, 'Move Fix', false)),
+      espMode: ['Ring', 'Box', 'None'].includes(espValue) ? espValue : 'Ring',
+      coloredSigmaRing: Boolean(setting(module, 'Colored Sigma Ring', true)),
+      boxMode: ['Above', 'Full'].includes(boxValue) ? boxValue : 'Above',
+      color: colorA,
+      color2: colorB
     };
     const key = JSON.stringify(config);
 
@@ -117,6 +131,28 @@
       n: 'Move Fix',
       d: 'Keeps your movement direction while aura rotates, like Rise movement correction.',
       v: 0
+    },
+    {
+      t: 'e',
+      n: 'Target ESP Mode',
+      d: 'The target ESP mode.',
+      v: 0,
+      vals: ['Ring', 'Box', 'None']
+    },
+    {
+      t: 'b',
+      n: 'Colored Sigma Ring',
+      d: 'Whether or not the sigma ring is colored.',
+      v: 1,
+      e: "!EQ(G(\"Target ESP Mode\"),\"Ring\")"
+    },
+    {
+      t: 'e',
+      n: 'Box Mode',
+      d: 'The target ESP box mode.',
+      v: 0,
+      vals: ['Above', 'Full'],
+      e: "!EQ(G(\"Target ESP Mode\"),\"Box\")"
     }
   ];
 
@@ -163,7 +199,12 @@
       range: 20,
       attackThroughWalls: true,
       randomAimPoint: false,
-      moveFix: false
+      moveFix: false,
+      espMode: 'Ring',
+      coloredSigmaRing: true,
+      boxMode: 'Above',
+      color: [255, 80, 160],
+      color2: [120, 180, 255]
     };
     let target = null;
     let singleTarget = null;
@@ -1099,12 +1140,20 @@
         singleTarget = null;
       }
 
+      const norm = (value, fallback) => (Array.isArray(value) && value.length >= 3
+        ? value.slice(0, 3).map((v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))))
+        : fallback);
       config = {
         mode,
         range: Number.isFinite(range) ? bridge.clamp(range, 0, 1000) : 20,
         attackThroughWalls: data.attackThroughWalls !== false,
         randomAimPoint: data.randomAimPoint === true,
-        moveFix: data.moveFix === true
+        moveFix: data.moveFix === true,
+        espMode: ['Ring', 'Box', 'None'].includes(data.espMode) ? data.espMode : 'Ring',
+        coloredSigmaRing: data.coloredSigmaRing !== false,
+        boxMode: ['Above', 'Full'].includes(data.boxMode) ? data.boxMode : 'Above',
+        color: norm(data.color, [255, 80, 160]),
+        color2: norm(data.color2, [120, 180, 255])
       };
       enabled = Boolean(data.enabled);
       randomAimEpoch++;
@@ -1119,6 +1168,9 @@
         setAuraMouseHeld(false);
         clearFireAim();
         setFireHeld(false);
+        if (espCtx) {
+          espCtx.clearRect(0, 0, espW, espH);
+        }
       }
     });
 
@@ -1199,6 +1251,372 @@
       installAimTick();
       setAuraMouseHeld(true);
     });
+
+    let espCanvas = null;
+    let espCtx = null;
+    let espW = 0;
+    let espH = 0;
+    let espDpr = 0;
+    let espTargetsAt = 0;
+    let espTargetsList = [];
+
+    function espColorMix(a, b, t) {
+      return [
+        Math.round(a[0] + (b[0] - a[0]) * t),
+        Math.round(a[1] + (b[1] - a[1]) * t),
+        Math.round(a[2] + (b[2] - a[2]) * t)
+      ];
+    }
+
+    function espEnsure() {
+      if (espCanvas) {
+        return espCanvas;
+      }
+
+      if (!document.documentElement) {
+        return null;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.id = 'rise-aura-esp-overlay';
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.style.cssText = [
+        'position: fixed',
+        'inset: 0',
+        'display: block',
+        'width: 100vw',
+        'height: 100vh',
+        'pointer-events: none',
+        'z-index: 2147483647'
+      ].join(';');
+
+      document.documentElement.append(canvas);
+      espCanvas = canvas;
+      espCtx = canvas.getContext('2d');
+      espResize();
+      return espCanvas;
+    }
+
+    function espResize() {
+      if (!espCanvas || !espCtx) {
+        return;
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.round(window.innerWidth));
+      const height = Math.max(1, Math.round(window.innerHeight));
+      const pixelWidth = Math.round(width * dpr);
+      const pixelHeight = Math.round(height * dpr);
+
+      if (espCanvas.width !== pixelWidth || espCanvas.height !== pixelHeight) {
+        espCanvas.width = pixelWidth;
+        espCanvas.height = pixelHeight;
+      }
+
+      espCanvas.style.width = `${width}px`;
+      espCanvas.style.height = `${height}px`;
+      espCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      espW = width;
+      espH = height;
+      espDpr = dpr;
+    }
+
+    function espProject(camera, forward, point, x, y, z, out) {
+      point.set(x, y, z);
+      const dx = x - camera.position.x;
+      const dy = y - camera.position.y;
+      const dz = z - camera.position.z;
+
+      if (dx * forward.x + dy * forward.y + dz * forward.z <= 0.06) {
+        return false;
+      }
+
+      point.project(camera);
+
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) {
+        return false;
+      }
+
+      if (point.z < -1 || point.z > 1) {
+        return false;
+      }
+
+      out[0] = (point.x * 0.5 + 0.5) * espW;
+      out[1] = (-point.y * 0.5 + 0.5) * espH;
+      return true;
+    }
+
+    function espHull(points) {
+      points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+      if (points.length < 3) {
+        return [];
+      }
+
+      const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lower = [];
+
+      for (const p of points) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+          lower.pop();
+        }
+
+        lower.push(p);
+      }
+
+      const upper = [];
+
+      for (let i = points.length - 1; i >= 0; i -= 1) {
+        const p = points[i];
+
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+          upper.pop();
+        }
+
+        upper.push(p);
+      }
+
+      lower.pop();
+      upper.pop();
+      return lower.concat(upper);
+    }
+
+    function espDrawBox(camera, forward, point, minX, minY, minZ, maxX, maxY, maxZ, color, alpha) {
+      const xs = [minX, minX, minX, minX, maxX, maxX, maxX, maxX];
+      const ys = [minY, minY, maxY, maxY, minY, minY, maxY, maxY];
+      const zs = [minZ, maxZ, minZ, maxZ, minZ, maxZ, minZ, maxZ];
+      const pts = [];
+      const tmp = [0, 0];
+
+      for (let i = 0; i < 8; i += 1) {
+        if (!espProject(camera, forward, point, xs[i], ys[i], zs[i], tmp)) {
+          return;
+        }
+
+        pts.push([tmp[0], tmp[1]]);
+      }
+
+      const hull = espHull(pts);
+
+      if (hull.length < 3) {
+        return;
+      }
+
+      espCtx.beginPath();
+      espCtx.moveTo(hull[0][0], hull[0][1]);
+
+      for (let i = 1; i < hull.length; i += 1) {
+        espCtx.lineTo(hull[i][0], hull[i][1]);
+      }
+
+      espCtx.closePath();
+      espCtx.fillStyle = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`;
+      espCtx.fill();
+    }
+
+    function espRing(actor, camera, forward, point, now) {
+      const ent = actor._entity;
+      const pos = actor.pos;
+      const w = Math.max(0.1, Number(ent?.w) || 0.6);
+      const h = Math.max(0.2, Number(ent?.h) || 1.8);
+      const radius = w * 1.1;
+      const yTop = pos.y + h * 0.5445 + Math.sin(now / 200);
+      const yBot = yTop - Math.cos(now / 200) * 0.5;
+      const base = config.coloredSigmaRing ? config.color : [255, 255, 255];
+      const accent = config.coloredSigmaRing ? config.color2 : [255, 255, 255];
+      const segments = 64;
+      const tops = [];
+      const bots = [];
+      const tmp = [0, 0];
+
+      for (let j = 0; j <= segments; j += 1) {
+        const ang = j * ((Math.PI * 2) / segments);
+        const x = pos.x + radius * Math.cos(ang);
+        const z = pos.z + radius * Math.sin(ang);
+        const topOk = espProject(camera, forward, point, x, yTop, z, tmp);
+        tops.push(topOk ? [tmp[0], tmp[1]] : null);
+        const botOk = espProject(camera, forward, point, x, yBot, z, tmp);
+        bots.push(botOk ? [tmp[0], tmp[1]] : null);
+      }
+
+      for (let j = 0; j < segments; j += 1) {
+        const t0 = tops[j];
+        const t1 = tops[j + 1];
+        const b0 = bots[j];
+        const b1 = bots[j + 1];
+
+        if (!t0 || !t1 || !b0 || !b1) {
+          continue;
+        }
+
+        const f = (Math.sin(now * 0.002 + j * ((Math.PI * 2) / segments)) + 1) * 0.5;
+        const c = espColorMix(base, accent, f);
+        const grad = espCtx.createLinearGradient(
+          (t0[0] + t1[0]) / 2, (t0[1] + t1[1]) / 2,
+          (b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2
+        );
+        grad.addColorStop(0, `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${63 / 255})`);
+        grad.addColorStop(1, `rgba(${c[0]}, ${c[1]}, ${c[2]}, 0)`);
+        espCtx.fillStyle = grad;
+        espCtx.beginPath();
+        espCtx.moveTo(t0[0], t0[1]);
+        espCtx.lineTo(t1[0], t1[1]);
+        espCtx.lineTo(b1[0], b1[1]);
+        espCtx.lineTo(b0[0], b0[1]);
+        espCtx.closePath();
+        espCtx.fill();
+      }
+
+      espCtx.lineWidth = 0.5;
+
+      for (let j = 0; j < segments; j += 1) {
+        const t0 = tops[j];
+        const t1 = tops[j + 1];
+
+        if (!t0 || !t1) {
+          continue;
+        }
+
+        const f = (Math.sin(now * 0.002 + j * ((Math.PI * 2) / segments)) + 1) * 0.5;
+        const c = espColorMix(base, accent, f);
+        espCtx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, 1)`;
+        espCtx.beginPath();
+        espCtx.moveTo(t0[0], t0[1]);
+        espCtx.lineTo(t1[0], t1[1]);
+        espCtx.stroke();
+      }
+    }
+
+    function espFullBox(actor, camera, forward, point) {
+      const ent = actor._entity;
+      const pos = actor.pos;
+      const w = Math.max(0.1, Number(ent?.w) || 0.6);
+      const h = Math.max(0.2, Number(ent?.h) || 1.8);
+      const half = w / 1.15;
+      const tall = h + (ent?.sneaking ? -0.2 : 0.1);
+      const red = Number(ent?.hurtTime) > 0;
+      const color = red ? [255, 0, 0] : config.color;
+      espDrawBox(
+        camera, forward, point,
+        pos.x - half + 0.1, pos.y, pos.z - half + 0.1,
+        pos.x + half - 0.1, pos.y + tall + 0.1, pos.z + half - 0.1,
+        color, 60 / 255
+      );
+    }
+
+    function espAboveBox(actor, camera, forward, point) {
+      const ent = actor._entity;
+      const pos = actor.pos;
+      const w = Math.max(0.1, Number(ent?.w) || 0.6);
+      const eye = typeof ent?.eye === 'function' ? Number(ent.eye()) || 1.62 : Number(ent?.eyeH) || 1.62;
+      const color = Number(ent?.hurtTime) > 0 ? [255, 0, 0] : config.color;
+      const y = pos.y + eye * 1.2;
+      espDrawBox(
+        camera, forward, point,
+        pos.x - w / 1.75, y, pos.z - w / 1.75,
+        pos.x + w / 1.75, y + 0.1, pos.z + w / 1.75,
+        color, 40 / 255
+      );
+    }
+
+    function espDraw(now) {
+      const canvas = espEnsure();
+
+      if (!canvas || !espCtx) {
+        return;
+      }
+
+      if (
+        window.innerWidth !== espW ||
+        window.innerHeight !== espH ||
+        Math.min(window.devicePixelRatio || 1, 2) !== espDpr
+      ) {
+        espResize();
+      }
+
+      espCtx.clearRect(0, 0, espW, espH);
+
+      if (!enabled || !bridge.active || config.espMode === 'None') {
+        return;
+      }
+
+      const context = bridge.getContext();
+
+      if (!context || !context.player?.pos || !context.camera) {
+        return;
+      }
+
+      const actor = window.RiseAuraTarget;
+      const targetAt = Number(window.RiseAuraTargetAt) || 0;
+      const fresh = Boolean(actor && actor.alive !== false && now - targetAt < 500);
+
+      if (!fresh) {
+        return;
+      }
+
+      let list;
+
+      if (config.mode === 'Single') {
+        list = [actor];
+      } else {
+        if (now - espTargetsAt > 100) {
+          espTargetsAt = now;
+          const eye = playerOrigin(context.player);
+          const out = [];
+
+          for (const a of context.actors || []) {
+            if (!a || a.alive === false) {
+              continue;
+            }
+
+            if (validTarget(context, a, eye)) {
+              out.push(a);
+            }
+          }
+
+          espTargetsList = out;
+        }
+
+        list = espTargetsList;
+      }
+
+      const forward = context.player.pos.clone();
+      context.camera.getWorldDirection(forward);
+      const point = context.player.pos.clone();
+      espCtx.lineJoin = 'round';
+
+      for (const a of list) {
+        if (!a || a.alive === false || !a.pos) {
+          continue;
+        }
+
+        try {
+          if (config.espMode === 'Ring') {
+            espRing(a, context.camera, forward, point, now);
+          } else if (config.espMode === 'Box') {
+            if (config.boxMode === 'Full') {
+              espFullBox(a, context.camera, forward, point);
+            } else {
+              espAboveBox(a, context.camera, forward, point);
+            }
+          }
+        } catch {
+
+        }
+      }
+    }
+
+    function espLoop() {
+      try {
+        espDraw(performance.now());
+      } catch {
+
+      }
+
+      window.requestAnimationFrame(espLoop);
+    }
+
+    window.requestAnimationFrame(espLoop);
 
     setInterval(() => {
       installLookHook();

@@ -1442,6 +1442,7 @@
       localHealth,
       absorption: Number(actor.absorption) || 0,
       hurtTime: Number(actor.hurtTime) || 0,
+      hurtD6: Number(actor.hurtTime) > 0 ? (Number(actor.hurtTime) - renderPartial) * 0.5 : 0,
       lastDamage: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotDamage : 0,
       damageId: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotId : 0,
       headKey,

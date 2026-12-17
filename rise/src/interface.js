@@ -894,7 +894,7 @@ export function createInterface(H) {
     if (!(size > 0.5)) return;
     if (shadowOn) tiDropShadow(x, y, size, outlineR, us);
     const id = TI.headUrl && H.headTex ? H.headTex(TI.headUrl) : null;
-    const red = Math.max(0, Math.min(1, (Number(tint) || 0) / 9));
+    const red = Math.max(0, Math.min(1, Number(tint) || 0));
     const c = C(255, Math.round(255 * (1 - red)), Math.round(255 * (1 - red)), 1);
     if (id) H.imgR(id, x, y, size, size, c, fillR, 0);
     else H.R(x, y, size, size, C(0, 0, 0, 0.45), fillR);
@@ -1375,7 +1375,7 @@ export function createInterface(H) {
       hp,
       maxHp,
       ratio: Math.max(0, Math.min(1, hp / maxHp)),
-      hurt: Math.max(0, (Number(data.hurtTime) || 0) * 0.5),
+      hurt: Math.max(0, Number.isFinite(Number(data.hurtD6)) ? Number(data.hurtD6) : (Number(data.hurtTime) || 0) * 0.5),
       newHurt,
       status: data.status === 'Losing' ? 'Losing:' : 'Winning:',
       dist: Number(data.distance) || 0,
