@@ -1183,6 +1183,7 @@
       
       
       const inGame = Boolean(game && game.state === 'play') && !isMenuScreen(game.ui?.screen);
+      const fps = Math.max(0, Math.round(Number(game?.fps) || 0));
 
       window.parent.postMessage({
         channel: 'rise-levelinfo',
@@ -1191,6 +1192,7 @@
         x,
         y,
         z,
+        fps,
         bps,
         averageBps,
         ping,

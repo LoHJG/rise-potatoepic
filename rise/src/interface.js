@@ -767,7 +767,7 @@ export function createInterface(H) {
   const TI_H = { start: 0, from: 0, to: 0, value: 0, dur: 500, ease: 'outSine', ready: false };
   const TI_W = { start: 0, from: 0, to: 0, value: 0, dur: 300, ease: 'inOutSine', ready: false };
   const TI_HU = { start: 0, from: 0, to: 0, value: 0, dur: 300, ease: 'inOutCubic', ready: false };
-  const TI = { data: null, at: 0, id: '', headUrl: '', hatUrl: '', portraitUrl: '', portraitBy: {}, nLastId: '', nLastWidth: 0, parts: [], lastHurt: 0, partRegularDrawn: false, fpX: 0, fpY: 0, fpHold: false };
+  const TI = { data: null, at: 0, id: '', headUrl: '', hatUrl: '', portraitUrl: '', portraitBy: {}, nLastId: '', nLastWidth: 0, parts: [], partTick: 0, partRegularDrawn: false, fpX: 0, fpY: 0, fpHold: false };
 
   function tiEase(kind, t) {
     if (kind === 'outElastic') {
@@ -910,15 +910,29 @@ export function createInterface(H) {
     if (hat) H.imgR(hat, x, y, size, size, 0xffffffff, 0, 0);
   }
 
-  function tiPartBurst(ctx, x, y) {
+  function tiPartTick(ctx, x, y, now) {
+    if (!(ctx.hurt > 0)) {
+      TI.partTick = 0;
+      return;
+    }
+
+    if (!TI.partTick) {
+      TI.partTick = now - 50;
+    }
+
+    if (now - TI.partTick < 50) {
+      return;
+    }
+
+    const steps = Math.min(4, Math.floor((now - TI.partTick) / 50));
+    TI.partTick = now;
     const K = HUDK;
-    const h0 = Math.min(10, Math.max(1, Number(ctx.data.hurtTime) || 10));
-    for (let t = 0; t < 10; t += 1) {
-      const ht = h0 - t;
-      if (ht <= 0) break;
-      const d0 = ht * 0.5;
+    const d0 = ctx.hurt;
+
+    for (let s = 0; s < steps; s += 1) {
       for (let i = 0; i < d0 * Math.random() / 2; i += 1) {
         const c = tiMix(ctx.acA, ctx.acB, Math.random());
+        const born = performance.now();
         TI.parts.push({
           x: x + 20 * K,
           y: y + 20 * K,
@@ -929,8 +943,8 @@ export function createInterface(H) {
           g: c[1],
           b: c[2],
           alpha: Math.random() * 255,
-          last: performance.now(),
-          born: performance.now()
+          last: born,
+          born
         });
       }
     }
@@ -943,7 +957,7 @@ export function createInterface(H) {
         TI.parts.splice(k, 1);
         continue;
       }
-      const el = Math.min(40, Math.max(0, now - p.last));
+      const el = Math.max(0, now - p.last);
       for (let i = 0; i <= el; i += 1) {
         p.x += p.vx / 10;
         p.y += p.vy / 10;
@@ -1024,7 +1038,7 @@ export function createInterface(H) {
       const cols = tiBgColors(ctx.bgMode, x / K, y / K, h, ctx.acA, ctx.acB, ctx.bgA);
       const bx = pad + b0 + 7;
       const by = pad + b0 - 4 - 7;
-      if (ctx.particles && ctx.newHurt) tiPartBurst(ctx, x, y);
+      if (ctx.particles) tiPartTick(ctx, x, y, ctx.now);
       if (lay.sh) {
         H.bloom(SX(0.5), SY(0.5), SS(w - 1), SS(h - 1), lay.bloom, SS(17), C(0, 0, 0, 190 / 255));
         frostPage(SX(0), SY(0), SS(w - 1), SS(h), SS(16));
@@ -1071,7 +1085,7 @@ export function createInterface(H) {
       const cols = tiBgColors(ctx.bgMode, x / K, y / K, h, ctx.acA, ctx.acB, ctx.bgA);
       const bx = pad + b0 + 6;
       const by = pad + b0 - 4 - 7;
-      if (ctx.particles && ctx.newHurt) tiPartBurst(ctx, x, y);
+      if (ctx.particles) tiPartTick(ctx, x, y, ctx.now);
       if (lay.sh) {
         H.bloom(SX(3.5), SY(5.5), SS(w - 2), SS(h - 1), lay.bloom, SS(12), C(0, 0, 0, 190 / 255));
         H.bloom(SX(bx), SY(by), SS(hpW), SS(6), lay.bloom, SS(3), C(ctx.acA[0], ctx.acA[1], ctx.acA[2], 1));
@@ -1337,7 +1351,6 @@ export function createInterface(H) {
       TI.headUrl = '';
       TI.hatUrl = '';
       TI.portraitUrl = TI.portraitBy[id] || '';
-      TI.lastHurt = 0;
     }
     if (typeof data.head === 'string' && data.head) {
       TI.headUrl = data.head;
@@ -1355,9 +1368,6 @@ export function createInterface(H) {
     }
     const acA = themeC()[0];
     const acB = themeC()[1] || acA;
-    const hurtNow = Math.max(0, Number(data.hurtTime) || 0);
-    const newHurt = hurtNow > TI.lastHurt && hurtNow > 1;
-    TI.lastHurt = hurtNow;
     const maxHp = Math.max(0.01, Number(data.maxHealth) || 20);
     let hpRaw = Number(data.health);
     if (!Number.isFinite(hpRaw)) hpRaw = maxHp;
@@ -1376,7 +1386,6 @@ export function createInterface(H) {
       maxHp,
       ratio: Math.max(0, Math.min(1, hp / maxHp)),
       hurt: Math.max(0, Number.isFinite(Number(data.hurtD6)) ? Number(data.hurtD6) : (Number(data.hurtTime) || 0) * 0.5),
-      newHurt,
       status: data.status === 'Losing' ? 'Losing:' : 'Winning:',
       dist: Number(data.distance) || 0,
       acA,
@@ -1391,9 +1400,8 @@ export function createInterface(H) {
     let y = lp ? Number(lp.y) || 0 : 200;
     const partMode = mode === 'Modern' || mode === 'Compact' || mode === 'Creida Modern' || mode === 'Godly';
     TI.partRegularDrawn = false;
-    if (partMode) {
-      tiPartStep(now);
-      if (lay.sh) tiPartDraw('bloom');
+    if (partMode && lay.sh) {
+      tiPartDraw('bloom');
     }
     const size = tiRun(mode, ctx, x, y, true);
     if (modVal('Target Info', 'Follow Player', 0)) {
@@ -1416,6 +1424,9 @@ export function createInterface(H) {
     const res = tiRun(mode, ctx, x, y, false);
     if (partMode && !TI.partRegularDrawn) {
       tiPartDraw('regular');
+    }
+    if (partMode) {
+      tiPartStep(now);
     }
     HR.TargetInfo = { x, y, w: res.w, h: res.h };
     HR['Target Info'] = HR.TargetInfo;

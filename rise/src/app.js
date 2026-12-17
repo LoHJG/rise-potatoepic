@@ -37,7 +37,40 @@ function tex(src, near) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return ImGuiImplWeb.RegisterTexture(t);
+  return texRef(t);
+}
+const TEXMAP = new WeakMap();
+function texRef(t) {
+  const ref = ImGuiImplWeb.RegisterTexture(t);
+  if (ref && typeof ref === "object") {
+    TEXMAP.set(ref, { tex: t, id: ref._TexID });
+  }
+  return ref;
+}
+function releaseTex(ref) {
+  if (!ref || typeof ref !== "object") return;
+  const info = TEXMAP.get(ref);
+  if (!info) return;
+  TEXMAP.delete(ref);
+  try {
+    gl.deleteTexture(info.tex);
+  } catch {
+
+  }
+  try {
+    const ex = typeof ImGuiImplWeb.GetEmscriptenExports === "function" ? ImGuiImplWeb.GetEmscriptenExports() : null;
+    if (ex && ex.GL && ex.GL.textures && info.id !== undefined && info.id !== null) {
+      ex.GL.textures[info.id] = null;
+    }
+  } catch {
+
+  }
+}
+function releaseTexMap(map, field) {
+  for (const e of map.values()) {
+    if (e && e[field]) releaseTex(e[field]);
+  }
+  map.clear();
 }
 async function imgTex(url, w, h) {
   const img = await new Promise((res, rej) => {
@@ -200,8 +233,8 @@ function haloRingTex(w, h, sig, rad, thick) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-  const e = { t: ImGuiImplWeb.RegisterTexture(glt), m, cv };
-  if (RRC.size > 24) RRC.clear();
+  const e = { t: texRef(glt), m, cv };
+  if (RRC.size > 24) releaseTexMap(RRC, "t");
   RRC.set(key, e);
   return e;
 }
@@ -231,7 +264,7 @@ function haloRectTex(w, h, sig, rad) {
     cx.fill();
   } else cx.fillRect(m, m, ww, hh);
   const e = { t: tex(cv, false), m };
-  if (HRC.size > 80) HRC.clear();
+  if (HRC.size > 80) releaseTexMap(HRC, "t");
   HRC.set(key, e);
   return e;
 }
@@ -263,8 +296,8 @@ function listHalo(rects, sig) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    e = { ca, xa: ca.getContext("2d"), cb, xb: cb.getContext("2d"), m, t, id: ImGuiImplWeb.RegisterTexture(t), sg: "" };
-    if (LHC.size > 8) LHC.clear();
+    e = { ca, xa: ca.getContext("2d"), cb, xb: cb.getContext("2d"), m, t, id: texRef(t), sg: "" };
+    if (LHC.size > 8) releaseTexMap(LHC, "id");
     LHC.set(key, e);
   }
   const sg2 = rects
@@ -387,7 +420,7 @@ function bloomTex(wc, hc, sig, rad) {
   cx.putImageData(out, 0, 0);
 
   e = { t: tex(cv, false), m };
-  if (BLC.size > 96) BLC.clear();
+  if (BLC.size > 96) releaseTexMap(BLC, "t");
   BLC.set(key, e);
   return e;
 }
@@ -436,7 +469,12 @@ function glyphs(text, font, fpx) {
   const e = { t: tex(cx.getImageData(0, 0, w, h), false), w, h, pad, asc, cv };
   if (tcache.size > 600) {
     const it = tcache.keys();
-    for (let i = 0; i < 200; i++) tcache.delete(it.next().value);
+    for (let i = 0; i < 200; i++) {
+      const k = it.next().value;
+      const old = tcache.get(k);
+      if (old) releaseTex(old.t);
+      tcache.delete(k);
+    }
   }
   tcache.set(key, e);
   return e;
@@ -456,7 +494,7 @@ function glyphsHalo(text, font, fpx, bpx) {
   cx.filter = "blur(" + Math.max(0.5, bpx) + "px)";
   cx.drawImage(b.cv, m, m);
   const e = { t: tex(cv, false), w: cv.width, h: cv.height, pad: b.pad + m, asc: b.asc + m };
-  if (hcache.size > 400) hcache.clear();
+  if (hcache.size > 400) releaseTexMap(hcache, "t");
   hcache.set(key, e);
   return e;
 }
@@ -596,7 +634,8 @@ function gradHalo(cols, x, y, w, h, r, f, a, dir = 0) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    e = { ca, xa: ca.getContext("2d"), cb, xb: cb.getContext("2d"), m, t, id: ImGuiImplWeb.RegisterTexture(t), sg };
+    e = { ca, xa: ca.getContext("2d"), cb, xb: cb.getContext("2d"), m, t, id: texRef(t), sg };
+    if (GLC.size > 96) releaseTexMap(GLC, "id");
     GLC.set(key, e);
   }
   const xa = e.xa;
@@ -1733,7 +1772,7 @@ function headTex(url) {
       }
     };
     e.img.src = url;
-    if (HTEX.size > 64) HTEX.clear();
+    if (HTEX.size > 64) releaseTexMap(HTEX, "id");
     HTEX.set(url, e);
   }
   return e.id;
@@ -1758,7 +1797,12 @@ function portraitTex(url) {
       }
     };
     e.img.src = url;
-    if (PORTRAIT_TEX.size > 12) PORTRAIT_TEX.delete(PORTRAIT_TEX.keys().next().value);
+    if (PORTRAIT_TEX.size > 12) {
+      const pk = PORTRAIT_TEX.keys().next().value;
+      const old = PORTRAIT_TEX.get(pk);
+      if (old) releaseTex(old.id);
+      PORTRAIT_TEX.delete(pk);
+    }
     PORTRAIT_TEX.set(url, e);
   }
   return e.id;
@@ -1974,4 +2018,5 @@ setInterval(() => {
 
   }
 }, 120);
+
 

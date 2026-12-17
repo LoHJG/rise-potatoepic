@@ -695,6 +695,12 @@
       if (window.__RISE_HUD__.ping !== ping) {
         window.__RISE_HUD__.ping = ping;
       }
+
+      const fps = Math.max(0, Math.round(Number(data.fps) || 0));
+
+      if (window.__RISE_HUD__.fps !== fps) {
+        window.__RISE_HUD__.fps = fps;
+      }
     }
 
     
