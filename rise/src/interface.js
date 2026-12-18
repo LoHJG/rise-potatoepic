@@ -1,6 +1,8 @@
 export function createInterface(H) {
   const { st, MODS, getRow, C } = H;
   const FT = H.fonts;
+  const T = (key, fallback) => (H.t ? H.t(key, fallback) : fallback !== undefined ? fallback : key);
+  const modName = (name, fallback) => (H.modName ? H.modName(name, fallback) : fallback !== undefined ? fallback : name);
   const IF = MODS.find((m) => m.n === "Interface");
   const CLICKGUI = MODS.find((m) => m.n === "Click GUI");
   const MCF = { f: FT.P, s: 15, h: 9 };
@@ -12,7 +14,7 @@ export function createInterface(H) {
   function E(m) {
     let e = EM.get(m);
     if (!e) {
-      e = { m, a: 0, x: 5000, y: 0, name: m.n, tag: "", nw: 0, tw: 0, col: [255, 255, 255], hasTag: false };
+      e = { m, a: 0, x: 5000, y: 0, name: modName(m.n, m.n), tag: "", nw: 0, tw: 0, col: [255, 255, 255], hasTag: false };
       EM.set(m, e);
     }
     return e;
@@ -101,7 +103,8 @@ export function createInterface(H) {
     for (const e of act) {
       e.tag = tagOf(e.m);
       e.hasTag = e.tag !== "" && suffix;
-      let n = lower ? e.m.n.toLowerCase() : e.m.n;
+      const baseName = modName(e.m.n, e.m.n);
+      let n = lower ? baseName.toLowerCase() : baseName;
       let t = lower ? e.tag.toLowerCase() : e.tag;
       n = n.replace(rmsp ? " " : "", "");
       t = t.replace(rmsp ? " " : "", "");
@@ -111,7 +114,7 @@ export function createInterface(H) {
       e.dtag = t;
       if (mode === "Creida") e.tw = e.hasTag ? H.tw(t, font.s, font.f) + 4 : 1;
       if (mode === "Wurst") {
-        e.name = e.m.n;
+        e.name = baseName;
         e.hasTag = false;
         e.dtag = "";
         e.nw = H.tw(e.name, font.s, font.f);
@@ -1888,7 +1891,7 @@ export function createInterface(H) {
               H.rs(lx + rowInset, ry, lw - rowInset * 2, rh, col(accA, (70 / 255) * anim), 6 * PK, PK);
             }
           }
-          const meta = String(s.prevMeta || 'Previous command');
+          const meta = String(s.prevMeta || T('ui.command.palette.previous.meta', 'Previous command'));
           const mw = H.tw(meta, descFont, FT.P);
           const metaX = lx + lw - rowInset - rowPad - mw;
           const maxText = Math.max(0, metaX - rx - gap);
@@ -1898,7 +1901,7 @@ export function createInterface(H) {
           continue;
         }
         if (row.kind === 'sug') {
-          const meta = String(s.suggestedMeta || 'Suggested');
+          const meta = String(s.suggestedMeta || T('ui.command.palette.suggested.meta', 'Suggested'));
           const mw = H.tw(meta, descFont, FT.P);
           const metaX = lx + lw - rowInset - rowPad - mw;
           const maxText = Math.max(0, metaX - rx - gap);

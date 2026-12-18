@@ -37,6 +37,58 @@
   const BIND_ALIASES = ['bind', 'binds', 'keybind', 'b'];
   const CONFIG_ALIASES = ['config', 'configs', 'cfg', 'settings', 'c'];
 
+  function tr(key, fallback) {
+    try {
+      const api = window.__riseI18n;
+      if (api && typeof api.t === 'function') {
+        const value = api.t(key, null);
+        if (typeof value === 'string') {
+          return value;
+        }
+      }
+    } catch {
+
+    }
+    return fallback;
+  }
+
+  function trf(key, fallback, ...args) {
+    try {
+      const api = window.__riseI18n;
+      if (api && typeof api.tf === 'function') {
+        const value = api.tf(key, null, ...args);
+        if (typeof value === 'string') {
+          return value;
+        }
+      }
+    } catch {
+
+    }
+    let index = 0;
+    return String(fallback === undefined || fallback === null ? '' : fallback).replace(/%s/g, () => (index < args.length ? String(args[index++]) : '%s'));
+  }
+
+  function moduleDisplayName(name) {
+    try {
+      const api = window.__riseI18n;
+      if (api && typeof api.modName === 'function') {
+        const value = api.modName(name, null);
+        if (typeof value === 'string') {
+          return value;
+        }
+      }
+    } catch {
+
+    }
+    return name;
+  }
+
+  const COMMAND_KEYS = {
+    help: { desc: 'command.help.description' },
+    bind: { desc: 'command.bind.description' },
+    config: { desc: 'command.config.description', usage: 'command.config.usage' }
+  };
+
   const COMMANDS = [
     {
       name: 'help',
@@ -245,6 +297,17 @@
     usage: command.usage || '',
     aliasText: command.aliases.slice(1, 4).join(', ')
   }));
+
+  function refreshEntries() {
+    for (const entry of ENTRIES) {
+      const command = COMMANDS.find((item) => item.name === entry.name) || {};
+      const keys = COMMAND_KEYS[entry.name] || {};
+      entry.desc = keys.desc ? tr(keys.desc, command.desc || '') : (command.desc || '');
+      entry.descLow = entry.desc.toLowerCase();
+      entry.usage = keys.usage ? tr(keys.usage, command.usage || '') : (command.usage || '');
+    }
+  }
+  refreshEntries();
 
   let lastTrigger = '';
   let lastTriggerAt = 0;
@@ -640,12 +703,20 @@
   }
 
   function riseCategoryName(cat) {
-    if (cat === 'Combat') return 'Combat';
-    if (cat === 'Movement') return 'Movement';
-    if (cat === 'Player') return 'Player';
-    if (cat === 'Visual') return 'Render';
-    if (cat === 'Ghost') return 'Ghost';
-    return 'Exploit';
+    const id = cat === 'Visual' ? 'RENDER' : cat === 'Misc' ? 'OTHER' : String(cat || 'OTHER').toUpperCase();
+    const fallback = cat === 'Visual' ? 'Render' : cat === 'Misc' ? 'Other' : String(cat || 'Exploit');
+    try {
+      const api = window.__riseI18n;
+      if (api && typeof api.catName === 'function') {
+        const value = api.catName(id, null);
+        if (typeof value === 'string') {
+          return value;
+        }
+      }
+    } catch {
+
+    }
+    return fallback;
   }
 
   function bindableToken(b) {
@@ -711,12 +782,14 @@
         continue;
       }
 
+      const display = moduleDisplayName(mod.name);
       list.push({
         kind: 'module',
         mod,
         name: mod.name,
+        display,
         aliases: bindModuleAliases(mod),
-        subtitle: `${riseCategoryName(mod.cat)} • Module`
+        subtitle: trf('ui.command.palette.bind.subtitle.module', '%s • Module', riseCategoryName(mod.cat))
       });
     }
 
@@ -725,7 +798,7 @@
         kind: 'config',
         name,
         aliases: [name],
-        subtitle: BIND_SUBTITLE_CONFIG
+        subtitle: tr('ui.command.palette.bind.subtitle.config', BIND_SUBTITLE_CONFIG)
       });
     }
 
@@ -849,7 +922,7 @@
       emitParts(out, [
         [`Rise » ${cap} [${command.aliases.join(', ')}] `, null],
         ['» ', CHAT_DARK_GRAY],
-        [command.desc, CHAT_GRAY]
+        [COMMAND_KEYS[command.name] && COMMAND_KEYS[command.name].desc ? tr(COMMAND_KEYS[command.name].desc, command.desc) : command.desc, CHAT_GRAY]
       ]);
     }
   }
@@ -859,13 +932,13 @@
       const target = bindableByToken(args[1]);
 
       if (!target) {
-        emit(out, BIND_INVALID);
+        emit(out, tr('command.bind.invalidmodule', BIND_INVALID));
         return;
       }
 
       const key = parseKey(args[2]);
       setBindableKey(target, key);
-      emit(out, `Bound ${target.name} to ${keyLabel(key)}`);
+      emit(out, `Bound ${target.kind === 'module' ? moduleDisplayName(target.name) : target.name} to ${keyLabel(key)}`);
       emit(out, 'Remember you can bind configs by doing .bind configname key');
       return;
     }
@@ -880,7 +953,7 @@
           continue;
         }
 
-        const alias0 = b.kind === 'module' ? b.mod.name : b.name;
+        const alias0 = b.kind === 'module' ? moduleDisplayName(b.mod.name) : b.name;
         const accent = chatAccent();
         emitParts(out, [[`> ${alias0}`, accent], [` ${keyLabel(key)}`, CHAT_WHITE]]);
       }
@@ -901,7 +974,7 @@
 
     if (args.length === 2) {
       if (action === 'list') {
-        emit(out, CONFIG_SELECTLOAD);
+        emit(out, tr('command.config.selectload', CONFIG_SELECTLOAD));
 
         for (const name of Object.keys(readConfigs())) {
           emitParts(out, [[`> ${name}`, chatAccent()]]);
@@ -911,11 +984,11 @@
       }
 
       if (action === 'folder') {
-        emit(out, CONFIG_FOLDER);
+        emit(out, tr('command.config.folder', CONFIG_FOLDER));
         return;
       }
 
-      emit(out, CONFIG_ACTIONS);
+      emit(out, tr('command.config.actions', CONFIG_ACTIONS));
       return;
     }
 
@@ -926,7 +999,7 @@
         const configs = readConfigs();
 
         if (!Object.prototype.hasOwnProperty.call(configs, name)) {
-          emit(out, CONFIG_NOTFOUND);
+          emit(out, tr('command.config.notfound', CONFIG_NOTFOUND));
           return;
         }
 
@@ -937,10 +1010,10 @@
 
         if (loadConfigNamed(name)) {
           pendingConfigLoad = name;
-          emit(out, `Loaded ${name} config file!`);
-          emit(out, CONFIG_ACCIDENT);
+          emit(out, trf('command.config.loaded', 'Loaded %s config file!', name));
+          emit(out, tr('command.config.accident', CONFIG_ACCIDENT));
         } else {
-          emit(out, CONFIG_NOTFOUND);
+          emit(out, tr('command.config.notfound', CONFIG_NOTFOUND));
         }
 
         return;
@@ -948,23 +1021,23 @@
 
       if (action === 'create' || action === 'save') {
         if (name.toLowerCase() === 'latest') {
-          emit(out, CONFIG_RESERVED);
+          emit(out, tr('command.config.reserved', CONFIG_RESERVED));
           return;
         }
 
         if (saveConfigNamed(name)) {
-          emit(out, CONFIG_SAVED);
-          emit(out, CONFIG_REMINDER);
+          emit(out, tr('command.config.saved', CONFIG_SAVED));
+          emit(out, tr('command.config.reminder', CONFIG_REMINDER));
         }
 
         return;
       }
 
-      emit(out, CONFIG_USAGE);
+      emit(out, tr('command.config.usage', CONFIG_USAGE));
       return;
     }
 
-    emit(out, CONFIG_ACTIONS);
+    emit(out, tr('command.config.actions', CONFIG_ACTIONS));
   }
 
   function dispatch(line, chatInput) {
@@ -989,7 +1062,7 @@
     }
 
     if (!s) {
-      emit(out, UNKNOWN);
+      emit(out, tr('command.unknown', UNKNOWN));
       return pack('unknown');
     }
 
@@ -997,7 +1070,7 @@
     const command = findCommand(args[0]);
 
     if (!command) {
-      emit(out, UNKNOWN);
+      emit(out, tr('command.unknown', UNKNOWN));
       return pack('unknown');
     }
 
@@ -1131,7 +1204,7 @@
       return '';
     }
 
-    return REASONS[key] || '';
+    return tr(key, REASONS[key] || '');
   }
 
   const TRACK_KEY = 'rise.commandUsage';
@@ -1719,7 +1792,7 @@
 
   function bindableMeta(b) {
     const key = bindableKey(b);
-    return key ? `Bound to ${keyLabel(key)}` : BIND_META_UNBOUND;
+    return key ? trf('ui.command.palette.bind.meta.bound', 'Bound to %s', keyLabel(key)) : tr('ui.command.palette.bind.meta.unbound', BIND_META_UNBOUND);
   }
 
   function matchLevel(value, query) {
@@ -1816,8 +1889,9 @@
         }
       }
 
-      const subtitle = b.kind === 'module' ? b.subtitle : BIND_SUBTITLE_CONFIG;
-      rows.push({ level, usage, token, name: b.name, subtitle, meta: bindableMeta(b) });
+      const subtitle = b.kind === 'module' ? b.subtitle : tr('ui.command.palette.bind.subtitle.config', BIND_SUBTITLE_CONFIG);
+      const display = b.kind === 'module' ? (b.display || moduleDisplayName(b.name)) : b.name;
+      rows.push({ level, usage, token, name: b.name, display, subtitle, meta: bindableMeta(b) });
     }
 
     rows.sort((a, b) => {
@@ -1846,7 +1920,7 @@
     for (let i = 0; i < Math.min(80, rows.length); i += 1) {
       const row = rows[i];
       out.push({
-        primary: row.name || row.token,
+        primary: row.display || row.name || row.token,
         secondary: row.subtitle,
         meta: row.meta,
         token: row.token,
@@ -1923,7 +1997,7 @@
       if (!query || low.startsWith(query)) {
         out.push({
           primary: name,
-          secondary: BIND_SUBTITLE_CONFIG,
+          secondary: tr('ui.command.palette.bind.subtitle.config', BIND_SUBTITLE_CONFIG),
           meta: `.config ${verb} ${name}`,
           token: name,
           argIndex: 1,
@@ -2552,6 +2626,7 @@
   }
 
   function recompute() {
+    refreshEntries();
     const qLow = stripPrefix(P.text).toLowerCase();
 
     if (!qLow) {
@@ -2651,11 +2726,11 @@
       return BIND_EMPTY_HINT;
     }
 
-    return PALETTE_EMPTY;
+    return tr('ui.command.palette.empty', PALETTE_EMPTY);
   }
 
   function hintText() {
-    return P.sugMode ? PALETTE_HINT_ARGUMENTS : PALETTE_HINT_COMMANDS;
+    return P.sugMode ? tr('ui.command.palette.hint.arguments', PALETTE_HINT_ARGUMENTS) : tr('ui.command.palette.hint.commands', PALETTE_HINT_COMMANDS);
   }
 
   function ghostSuffix() {
@@ -2901,7 +2976,7 @@
     }
 
     if (res.code === 'unknown') {
-      setStatus(UNKNOWN, [255, 90, 90]);
+      setStatus(tr('command.unknown', UNKNOWN), [255, 90, 90]);
     }
   }
 
@@ -3133,7 +3208,7 @@
     }
 
     if (res.code === 'unknown') {
-      setStatus(UNKNOWN, [255, 90, 90]);
+      setStatus(tr('command.unknown', UNKNOWN), [255, 90, 90]);
     }
   }
 
@@ -3489,12 +3564,12 @@
       ghost: ghostSuffix(),
       hint: hintText(),
       empty: emptyText(),
-      placeholder: PALETTE_PLACEHOLDER,
+      placeholder: tr('ui.command.palette.placeholder', PALETTE_PLACEHOLDER),
       status: P.status,
       statusColor: P.statusColor,
       statusAlpha,
-      prevMeta: PALETTE_PREV_META,
-      suggestedMeta: SUGGESTED_META,
+      prevMeta: tr('ui.command.palette.previous.meta', PALETTE_PREV_META),
+      suggestedMeta: tr('ui.command.palette.suggested.meta', SUGGESTED_META),
       input: {
         x: g.input.x * PK,
         y: g.input.y * PK,

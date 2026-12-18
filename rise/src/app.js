@@ -1,8 +1,12 @@
 import { ImGui, ImGuiImplWeb, ImVec2, ImVec4 } from "../vendor/imgui.js";
 import { createInterface } from "./interface.js";
+import { LOCALES, loadLocales, createLocalization } from "./localization.js";
 
 const canvas = document.getElementById("rise-direct-canvas") || document.getElementById("c");
 const RISE_BASE = globalThis.__RISE_BASE__ || "";
+const LANG_MAPS = await loadLocales(RISE_BASE);
+const I18N = createLocalization(LANG_MAPS);
+window.__riseI18n = I18N;
 const dpr = Math.min(2, window.devicePixelRatio || 1);
 const mcv = document.createElement("canvas");
 const mc = mcv.getContext("2d");
@@ -785,21 +789,32 @@ const CATS = [
 const CATNAME = {};
 for (const c of CATS) CATNAME[c[0]] = c[1];
 
+function categoryName(id) {
+  return I18N.catName(id, CATNAME[id] || id);
+}
+
+function modNameOf(m) {
+  return I18N.modName(m.n, m.n);
+}
+
+function modDescOf(m) {
+  return I18N.modDesc(m.n, m.d || "");
+}
+
+function refreshModuleAliases() {
+  for (const m of MODS) {
+    const names = [m.n, I18N.modName(m.n, m.n)].concat(m.a || []);
+    m._al = Array.from(new Set(names.filter(Boolean).map((a) => String(a).toLowerCase().replace(/ /g, ""))));
+  }
+}
+
 for (const m of MODS) {
   if (m.on) m._on = true;
-  m._al = [m.n].concat(m.a || []).map((a) => a.toLowerCase().replace(/ /g, ""));
 }
+refreshModuleAliases();
 const GLOBAL = MODS.slice().sort((a, b) => (a.n < b.n ? -1 : a.n > b.n ? 1 : 0));
 
-const LANGS = [
-  ["en_US", "English (United States)", "English (United States)"],
-  ["fr_FR", "French (France)", "Français (France)"],
-  ["es_ES", "Spanish (Spain)", "Español (España)"],
-  ["sv_SE", "Swedish (Sweden)", "Svenska (Sverige)"],
-  ["pl_PL", "Polish (Poland)", "Polski (Polska)"],
-  ["ru_RU", "Russian (Russia)", "Русский (Россия)"],
-  ["zh_ZH", "Chinese (China)", "简体中文"],
-];
+const LANGS = I18N.langList();
 
 const EXPO = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
 const LINEAR = (x) => x;
@@ -824,7 +839,7 @@ const st = {
   scroll: 0, scrollT: 0, maxScroll: 0,
   tScroll: 0, tScrollT: 0, tMax: 0, wl: 0,
   drag: null, mouseDown: false, hover: true, flash: 0,
-  lang: 0, filter: -1, edit: "search", typed: false,
+  lang: Math.max(0, LOCALES.indexOf(I18N.locale)), filter: -1, edit: "search", typed: false,
   cx: 0, cy: 0, S: 1, gx: -999, gy: -999,
 };
 const rowMap = new Map();
@@ -955,6 +970,19 @@ function listRows() {
   return GLOBAL.filter((m) => m.c === st.cat).map(getRow);
 }
 
+function setLanguage(index) {
+  const next = Math.max(0, Math.min(LANGS.length - 1, Number(index) || 0));
+  st.lang = next;
+  I18N.setLocale(LANGS[next][0]);
+  refreshModuleAliases();
+  rows = listRows();
+  try {
+    window.dispatchEvent(new CustomEvent("rise:lang", { detail: { locale: LANGS[next][0] } }));
+  } catch {
+
+  }
+}
+
 function kind() {
   if (st.cat === "SEARCH") return "search";
   if (st.cat === "THEME") return "theme";
@@ -1060,7 +1088,8 @@ function sidebar() {
     const y = 45.5 + i * 19.5;
     const act = st.cat === c[0];
     const ca = step(catAnim[i].to(act ? 255 : 0), dtF);
-    const lw = tw(c[1], 16);
+    const catText = categoryName(c[0]);
+    const lw = tw(catText, 16);
     const iw = tw(c[3], 17, FT.I1);
     const pw = lw + 8 + iw + 8;
     const pa = Math.min(ca, st.axT) / 255;
@@ -1071,7 +1100,7 @@ function sidebar() {
     const ix = px + ca / 80 + 3;
     const tc = W_(Math.min(act ? 255 : 200, st.axT) / 255);
     TD(c[3], ix, y, 17, tc, FT[c[2]]);
-    TD(c[1], ix + 4 + iw, y, 16, tc, FT.P);
+    TD(catText, ix + 4 + iw, y, 16, tc, FT.P);
   });
 }
 
@@ -1092,9 +1121,10 @@ function rowDraw(r) {
   const en = r.m._on;
   R(x, y, 283, h, C(0, 0, 0, 50 / 255), 6, 0);
   if (r.hover.v > 0.01) R(x, y, 283, h, C(0, 0, 0, r.hover.v / 255), 6, 0);
-  if (kind() === "search") TD("(" + (CATNAME[r.m.c] || r.m.c) + ")", x + tw(r.m.n, 20) + 10, y + 10, 15, W_(64 / 255), FT.P);
-  TD(r.m.n, x + 6, y + 8, 20, en ? CB(AP(y), 1) : W_(200 / 255), FT.P);
-  TD(r.m.d, x + 6, y + 25, 15, W_(70 / 255), FT.P);
+  const rowName = modNameOf(r.m);
+  if (kind() === "search") TD("(" + categoryName(r.m.c) + ")", x + tw(rowName, 20) + 10, y + 10, 15, W_(64 / 255), FT.P);
+  TD(rowName, x + 6, y + 8, 20, en ? CB(AP(y), 1) : W_(200 / 255), FT.P);
+  TD(modDescOf(r.m), x + 6, y + 25, 15, W_(70 / 255), FT.P);
 
   if (r.al.v <= 1) return;
   for (const it of vlay(r, y)) {
@@ -1190,9 +1220,10 @@ function searchBox() {
   const al = st.aqT / 255;
   const fo = st.edit === "search";
   const ca = (eca) => W_(al * ((Math.sin(performance.now() / 150) + 1) / 2) * eca);
-  if (!st.query) TC("Start typing to search...", cx, y, 20, W_(al * (fo ? 0.3 : 0.2)), FT.P);
+  const searchHint = I18N.t("ui.search.text", "Start typing to search...");
+  if (!st.query) TC(searchHint, cx, y, 20, W_(al * (fo ? 0.3 : 0.2)), FT.P);
   else TD(st.query, cx - tw(st.query, 20) / 2, y, 20, W_(al), FT.P);
-  if (fo) TD("|", st.query ? cx + tw(st.query, 20) / 2 - 1 : cx - tw("Start typing to search...", 20) / 2 - 1, y - 1, 18, ca(1), FT.P);
+  if (fo) TD("|", st.query ? cx + tw(st.query, 20) / 2 - 1 : cx - tw(searchHint, 20) / 2 - 1, y - 1, 18, ca(1), FT.P);
 }
 
 const QINT = (x) => (x >= 1 ? 1 : 1 - Math.pow(1 - x, 5));
@@ -1235,7 +1266,8 @@ function themeScreen() {
   }
   SLA.to(1, 500, QINT);
   step(SLA, dtF);
-  TD("You can click on a color to filter by it. Click again to reset.", PW - 20 - tw("You can click on a color to filter by it. Click again to reset.", 16), 20 + st.tScroll, 16, W_(128 / 255), FT.P);
+  const themeHint = I18N.t("ui.themes.text", "You can click on a color to filter by it. Click again to reset.");
+  TD(themeHint, PW - 20 - tw(themeHint, 16), 20 + st.tScroll, 16, W_(128 / 255), FT.P);
   const d7 = (PW - SB - 43) / 5;
   const d6 = TWD;
   const vis = themeVis();
@@ -1297,7 +1329,8 @@ function langScreen() {
   });
   UNCLIP();
   R(SB, 0, PW - SB, 40, C(BGC[0], BGC[1], BGC[2], 1), PR, 48);
-  TD("Select which language you want Rise to be in", PW - 20 - tw("Select which language you want Rise to be in", 16), 20, 16, W_(128 / 255), FT.P);
+  const langHint = I18N.t("ui.language.text", "Select which language you want Rise to be in");
+  TD(langHint, PW - 20 - tw(langHint, 16), 20, 16, W_(128 / 255), FT.P);
   st.tMax = 2000;
 }
 
@@ -1637,7 +1670,7 @@ canvas.addEventListener("mousedown", (e) => {
   if (k === "lang") {
     LANGS.forEach((l, i) => {
       const y = (i + 1) * 46 + st.tScroll;
-      if (p.x >= SB + 8 && p.x <= SB + 293 && p.y >= y && p.y <= y + 38) st.lang = i;
+      if (p.x >= SB + 8 && p.x <= SB + 293 && p.y >= y && p.y <= y + 38) setLanguage(i);
     });
     return;
   }
@@ -1916,6 +1949,10 @@ const hud = createInterface({
   unclip: () => UNCLIP(),
   IMGPX, cw: () => (RECT ? RECT.x + RECT.w : canvas.width / dpr), ch: () => (RECT ? RECT.y + RECT.h : canvas.height / dpr),
   theme: () => THEMES[ti].c,
+  t: (key, fallback) => I18N.t(key, fallback),
+  tf: (key, fallback, ...args) => I18N.tf(key, fallback, ...args),
+  modName: (name, fallback) => I18N.modName(name, fallback),
+  catName: (id, fallback) => I18N.catName(id, fallback),
   hid: (r, o) => vhid(r, o),
   w: hudW,
   h: hudH,
