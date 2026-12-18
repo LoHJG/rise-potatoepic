@@ -2156,7 +2156,161 @@
 
     const NativeWebSocket = WebSocket;
     const cleanXz = new Map();
+    const cleanProtoFns = new Map();
     let cleanXzObject = null;
+    let lastProtoCapture = 0;
+
+    function protoTargets() {
+      const targets = [];
+
+      try {
+        if (typeof Game !== 'undefined' && Game && Game.prototype) targets.push(Game.prototype);
+      } catch {
+
+      }
+
+      try {
+        if (typeof Player !== 'undefined' && Player && Player.prototype) targets.push(Player.prototype);
+      } catch {
+
+      }
+
+      try {
+        if (typeof Entity !== 'undefined' && Entity && Entity.prototype) targets.push(Entity.prototype);
+      } catch {
+
+      }
+
+      try {
+        if (typeof NetPlayer !== 'undefined' && NetPlayer && NetPlayer.prototype) targets.push(NetPlayer.prototype);
+      } catch {
+
+      }
+
+      try {
+        if (typeof UI !== 'undefined' && UI && UI.prototype) targets.push(UI.prototype);
+      } catch {
+
+      }
+
+      return targets;
+    }
+
+    function protoMethodClean(proto, key, fn) {
+      try {
+        const names = Object.getOwnPropertyNames(fn);
+
+        for (const name of names) {
+          if (name.startsWith('__rise')) return false;
+        }
+      } catch {
+
+      }
+
+      let fnName = '';
+
+      try {
+        fnName = String(fn.name || '');
+      } catch {
+
+      }
+
+      if (/^(?:rise|aimTick|godMode|flyTravel|speedTravel|noopChat|creativeInv)/i.test(fnName)) {
+        return false;
+      }
+
+      if (key === 'draw' || key === 'drawChat') {
+        try {
+          const drawOrig = Object.getOwnPropertyDescriptor(proto, '__riseDrawOrig');
+          const chatOrig = Object.getOwnPropertyDescriptor(proto, '__riseDrawChat');
+
+          if (key === 'draw' && drawOrig && drawOrig.value && fn !== drawOrig.value) return false;
+          if (key === 'drawChat' && chatOrig && chatOrig.value && fn !== chatOrig.value) return false;
+        } catch {
+
+        }
+      }
+
+      return true;
+    }
+
+    function captureCleanProtoMethods() {
+      for (const proto of protoTargets()) {
+        let map = cleanProtoFns.get(proto);
+
+        if (!map) {
+          map = new Map();
+          cleanProtoFns.set(proto, map);
+        }
+
+        let keys;
+
+        try {
+          keys = Object.getOwnPropertyNames(proto);
+        } catch {
+          continue;
+        }
+
+        for (const key of keys) {
+          if (key === 'constructor' || key.startsWith('__rise')) continue;
+
+          let desc;
+
+          try {
+            desc = Object.getOwnPropertyDescriptor(proto, key);
+          } catch {
+            continue;
+          }
+
+          if (!desc || typeof desc.value !== 'function') continue;
+          if (!protoMethodClean(proto, key, desc.value)) continue;
+
+          const prev = map.get(key);
+
+          if (!prev || prev.value !== desc.value) {
+            map.set(key, desc);
+          }
+        }
+      }
+    }
+
+    function withCleanProtoMethods() {
+      const saved = [];
+
+      for (const [proto, map] of cleanProtoFns) {
+        for (const [key, clean] of map) {
+          let current;
+
+          try {
+            current = Object.getOwnPropertyDescriptor(proto, key);
+          } catch {
+            continue;
+          }
+
+          if (!current) continue;
+          if (current.value === clean.value && current.get === clean.get && current.set === clean.set) continue;
+
+          try {
+            Object.defineProperty(proto, key, clean);
+            saved.push([proto, key, current]);
+          } catch {
+
+          }
+        }
+      }
+
+      return () => {
+        for (let index = saved.length - 1; index >= 0; index -= 1) {
+          const [proto, key, desc] = saved[index];
+
+          try {
+            Object.defineProperty(proto, key, desc);
+          } catch {
+
+          }
+        }
+      };
+    }
 
     function captureCleanXz() {
       const xz = window.XZ;
@@ -2253,6 +2407,7 @@
       const nativeJoin = Array.prototype.join;
       const nativeOwnNames = Object.getOwnPropertyNames;
       const restoreXz = withCleanXzFunctions();
+      const restoreProto = withCleanProtoMethods();
       const hiddenDom = [];
       const hiddenStorage = [];
       const riseName = /^_*rise/i;
@@ -2339,6 +2494,7 @@
         }
 
         restoreXz();
+        restoreProto();
       }
     }
 
@@ -2432,7 +2588,18 @@
     Object.defineProperty(PatchedWebSocket, '__riseIcSink', { value: true });
     window.WebSocket = PatchedWebSocket;
     captureCleanXz();
-    setInterval(captureCleanXz, 5);
+    captureCleanProtoMethods();
+
+    setInterval(() => {
+      captureCleanXz();
+
+      const now = performance.now();
+
+      if (now - lastProtoCapture >= 100) {
+        lastProtoCapture = now;
+        captureCleanProtoMethods();
+      }
+    }, 5);
   }
 
   installAntiCheatSink();
