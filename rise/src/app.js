@@ -40,6 +40,7 @@ function tex(src, near) {
   return texRef(t);
 }
 const TEXMAP = new WeakMap();
+const pendingTexDeletes = [];
 function texRef(t) {
   const ref = ImGuiImplWeb.RegisterTexture(t);
   if (ref && typeof ref === "object") {
@@ -52,19 +53,31 @@ function releaseTex(ref) {
   const info = TEXMAP.get(ref);
   if (!info) return;
   TEXMAP.delete(ref);
+  pendingTexDeletes.push(info);
+}
+function flushReleasedTextures() {
+  if (!pendingTexDeletes.length) return;
+  let ex = null;
   try {
-    gl.deleteTexture(info.tex);
+    ex = typeof ImGuiImplWeb.GetEmscriptenExports === "function" ? ImGuiImplWeb.GetEmscriptenExports() : null;
   } catch {
 
   }
-  try {
-    const ex = typeof ImGuiImplWeb.GetEmscriptenExports === "function" ? ImGuiImplWeb.GetEmscriptenExports() : null;
-    if (ex && ex.GL && ex.GL.textures && info.id !== undefined && info.id !== null) {
-      ex.GL.textures[info.id] = null;
+  for (const info of pendingTexDeletes) {
+    try {
+      gl.deleteTexture(info.tex);
+    } catch {
+
     }
-  } catch {
+    try {
+      if (ex && ex.GL && ex.GL.textures && info.id !== undefined && info.id !== null) {
+        ex.GL.textures[info.id] = null;
+      }
+    } catch {
 
+    }
   }
+  pendingTexDeletes.length = 0;
 }
 function releaseTexMap(map, field) {
   for (const e of map.values()) {
@@ -1547,6 +1560,7 @@ function frame(now) {
 
   draw();
   ImGuiImplWeb.EndRender();
+  flushReleasedTextures();
   requestAnimationFrame(frame);
 }
 
