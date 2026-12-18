@@ -734,7 +734,9 @@
   
   
   let frostLayer = null;
-  let frostCells = [];
+  let frostSvg = null;
+  let frostGroups = new Map();
+  let frostGroupSeq = 0;
   let frostSig = '';
 
   function ensureFrostLayer() {
@@ -750,10 +752,32 @@
     frostLayer.style.pointerEvents = 'none';
     frostLayer.style.zIndex = '2147483646';
     frostLayer.style.overflow = 'visible';
+    frostSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    frostSvg.setAttribute('width', '0');
+    frostSvg.setAttribute('height', '0');
+    frostSvg.style.position = 'absolute';
+    frostSvg.style.left = '0';
+    frostSvg.style.top = '0';
+    frostSvg.style.width = '0';
+    frostSvg.style.height = '0';
+    frostSvg.style.overflow = 'visible';
+    frostSvg.style.pointerEvents = 'none';
+    frostLayer.appendChild(frostSvg);
+    frostGroups = new Map();
     document.documentElement.appendChild(frostLayer);
-    frostCells = [];
-
     return frostLayer;
+  }
+
+  function frostRoundRectPath(x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(Number(r) || 0, Math.min(w, h) / 2));
+
+    if (rad <= 0) {
+      return `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
+    }
+
+    const x1 = x + w;
+    const y1 = y + h;
+    return `M${x + rad} ${y}H${x1 - rad}A${rad} ${rad} 0 0 1 ${x1} ${y + rad}V${y1 - rad}A${rad} ${rad} 0 0 1 ${x1 - rad} ${y1}H${x + rad}A${rad} ${rad} 0 0 1 ${x} ${y1 - rad}V${y + rad}A${rad} ${rad} 0 0 1 ${x + rad} ${y}Z`;
   }
 
   function updateFrost(rects, radius) {
@@ -769,41 +793,77 @@
     frostSig = sig;
 
     const layer = ensureFrostLayer();
+    const groups = new Map();
 
-    while (frostCells.length < list.length) {
-      const cell = document.createElement('div');
-      cell.style.position = 'absolute';
-      cell.style.background = 'transparent';
-      cell.style.borderRadius = '0';
-      layer.appendChild(cell);
-      frostCells.push(cell);
-    }
+    for (const rect of list) {
+      if (!rect) continue;
+      const rw = Number(rect.w) || 0;
+      const rh = Number(rect.h) || 0;
 
-    const filter = blur > 0 ? `blur(${blur}px)` : 'none';
+      if (!(rw > 0.5) || !(rh > 0.5)) continue;
 
-    for (let i = 0; i < frostCells.length; i++) {
-      const cell = frostCells[i];
-      const rect = list[i];
+      const rb = Math.max(0, Math.round(Number(rect.b) || blur));
+      let bucket = groups.get(rb);
 
-      if (!rect) {
-        cell.style.display = 'none';
-        continue;
+      if (!bucket) {
+        bucket = [];
+        groups.set(rb, bucket);
       }
 
-      const cellBlur = Math.max(0, Math.round(Number(rect.b) || blur));
+      bucket.push(rect);
+    }
 
-      cell.style.display = 'block';
-      cell.style.borderRadius = Math.max(0, Math.round(Number(rect.r) || 0)) + 'px';
-      cell.style.left = Math.round(rect.x) + 'px';
-      cell.style.top = Math.round(rect.y) + 'px';
-      cell.style.width = Math.max(1, Math.round(rect.w)) + 'px';
-      cell.style.height = Math.max(1, Math.round(rect.h)) + 'px';
-      const filterCss = cellBlur > 0 ? 'blur(' + cellBlur + 'px)' : 'none';
-      cell.style.backdropFilter = filterCss;
-      cell.style.webkitBackdropFilter = filterCss;
+    for (const [key, group] of frostGroups.entries()) {
+      if (!groups.has(key)) {
+        group.div.style.display = 'none';
+      }
+    }
+
+    for (const [rb, grects] of groups.entries()) {
+      let group = frostGroups.get(rb);
+
+      if (!group) {
+        const div = document.createElement('div');
+        div.style.position = 'fixed';
+        div.style.left = '0';
+        div.style.top = '0';
+        div.style.width = '100vw';
+        div.style.height = '100vh';
+        div.style.background = 'transparent';
+        div.style.pointerEvents = 'none';
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('clip-rule', 'nonzero');
+        const clip = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+        const cid = 'rise-frost-clip-' + (frostGroupSeq += 1);
+        clip.setAttribute('id', cid);
+        clip.setAttribute('clipPathUnits', 'userSpaceOnUse');
+        clip.appendChild(path);
+        frostSvg.appendChild(clip);
+        div.style.clipPath = 'url(#' + cid + ')';
+        div.style.webkitClipPath = 'url(#' + cid + ')';
+        layer.appendChild(div);
+        group = { div, path, clip };
+        frostGroups.set(rb, group);
+      }
+
+      const filterCss = rb > 0 ? 'blur(' + rb + 'px)' : 'none';
+      group.div.style.display = 'block';
+      group.div.style.backdropFilter = filterCss;
+      group.div.style.webkitBackdropFilter = filterCss;
+      let d = '';
+
+      for (const rect of grects) {
+        const x = Math.round((Number(rect.x) || 0) * 100) / 100;
+        const y = Math.round((Number(rect.y) || 0) * 100) / 100;
+        const w = Math.round((Number(rect.w) || 0) * 100) / 100;
+        const h = Math.round((Number(rect.h) || 0) * 100) / 100;
+        const r = Math.round((Number(rect.r) || 0) * 100) / 100;
+        d += frostRoundRectPath(x, y, w, h, r) + ' ';
+      }
+
+      group.path.setAttribute('d', d);
     }
   }
-
   window.__riseFrostLayer = updateFrost;
 
   window.drawRise = drawRise;
