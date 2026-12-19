@@ -92,7 +92,8 @@
         "https://www.bilibilitoy.com/toy/potatoepic/*"
       ],
       "js": [
-        "extension/potato-key-bridge.js"
+        "extension/potato-key-bridge.js",
+        "extension/potato-ws-bridge.js"
       ],
       "run_at": "document_start",
       "all_frames": true

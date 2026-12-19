@@ -16,6 +16,256 @@
     }
   }
 
+  const WS_PROXY_CHANNEL = 'rise-potato-ws';
+  const WS_PROXY_SOCKETS = new Map();
+  let wsProxySeq = 0;
+
+  function bytesToBase64(bytes) {
+    const chunk = 32768;
+    let binary = '';
+
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+
+    return btoa(binary);
+  }
+
+  function createTransferWebSocketClass() {
+    function RiseTransferWebSocket(url, protocols) {
+      if (!(this instanceof RiseTransferWebSocket)) {
+        return new RiseTransferWebSocket(url, protocols);
+      }
+
+      const parsed = new URL(String(url), window.location.href);
+
+      if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+        throw new SyntaxError('Invalid WebSocket URL');
+      }
+
+      this.url = parsed.href;
+      this.readyState = 0;
+      this.protocol = '';
+      this.extensions = '';
+      this.bufferedAmount = 0;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      this._binaryType = 'blob';
+      this._listeners = new Map();
+      this._id = 'transfer_' + Date.now().toString(36) + '_' + (++wsProxySeq);
+      WS_PROXY_SOCKETS.set(this._id, this);
+      window.postMessage({
+        channel: WS_PROXY_CHANNEL,
+        dir: 'to-ext',
+        id: this._id,
+        op: 'open',
+        url: this.url
+      }, window.location.origin);
+    }
+
+    Object.defineProperty(RiseTransferWebSocket.prototype, 'binaryType', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return this._binaryType;
+      },
+      set(value) {
+        if (value === 'arraybuffer' || value === 'blob') {
+          this._binaryType = value;
+        }
+      }
+    });
+
+    RiseTransferWebSocket.prototype.addEventListener = function(type, listener) {
+      if (typeof listener !== 'function') {
+        return;
+      }
+
+      let set = this._listeners.get(type);
+
+      if (!set) {
+        set = new Set();
+        this._listeners.set(type, set);
+      }
+
+      set.add(listener);
+    };
+
+    RiseTransferWebSocket.prototype.removeEventListener = function(type, listener) {
+      const set = this._listeners.get(type);
+
+      if (set) {
+        set.delete(listener);
+      }
+    };
+
+    RiseTransferWebSocket.prototype._post = function(message) {
+      try {
+        window.postMessage(
+          Object.assign({ channel: WS_PROXY_CHANNEL, dir: 'to-ext', id: this._id }, message),
+          window.location.origin
+        );
+      } catch {
+
+      }
+    };
+
+    RiseTransferWebSocket.prototype._emit = function(type, event) {
+      const handler = this['on' + type];
+
+      if (typeof handler === 'function') {
+        try {
+          handler.call(this, event);
+        } catch (error) {
+          setTimeout(() => {
+            throw error;
+          }, 0);
+        }
+      }
+
+      const set = this._listeners.get(type);
+
+      if (set) {
+        for (const listener of Array.from(set)) {
+          try {
+            listener.call(this, event);
+          } catch (error) {
+            setTimeout(() => {
+              throw error;
+            }, 0);
+          }
+        }
+      }
+    };
+
+    RiseTransferWebSocket.prototype.send = function(data) {
+      if (this.readyState === 0) {
+        throw new DOMException('WebSocket is not open', 'InvalidStateError');
+      }
+
+      if (this.readyState !== 1) {
+        return;
+      }
+
+      if (typeof data === 'string') {
+        this._post({ op: 'send', data });
+        return;
+      }
+
+      if (data instanceof ArrayBuffer) {
+        this._post({ op: 'send-binary', data: bytesToBase64(new Uint8Array(data)) });
+        return;
+      }
+
+      if (ArrayBuffer.isView(data)) {
+        this._post({
+          op: 'send-binary',
+          data: bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+        });
+        return;
+      }
+
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        data.arrayBuffer().then((buffer) => {
+          if (this.readyState === 1) {
+            this.send(buffer);
+          }
+        }).catch(() => {
+
+        });
+        return;
+      }
+
+      this._post({ op: 'send', data: String(data) });
+    };
+
+    RiseTransferWebSocket.prototype.close = function(code, reason) {
+      if (this.readyState === 2 || this.readyState === 3) {
+        return;
+      }
+
+      this.readyState = 2;
+      this._post({
+        op: 'close',
+        code: code === undefined ? 1000 : Number(code) || 1000,
+        reason: reason === undefined ? '' : String(reason)
+      });
+    };
+
+    RiseTransferWebSocket.prototype._handle = function(message) {
+      if (message.op === 'open') {
+        if (this.readyState !== 0) {
+          return;
+        }
+
+        this.readyState = 1;
+        this._emit('open', new Event('open'));
+        return;
+      }
+
+      if (message.op === 'message') {
+        if (this.readyState !== 1) {
+          return;
+        }
+
+        let payload = message.data;
+
+        if (message.binary) {
+          payload = this._binaryType === 'arraybuffer' ? message.data : new Blob([message.data]);
+        }
+
+        this._emit('message', new MessageEvent('message', { data: payload }));
+        return;
+      }
+
+      if (message.op === 'error') {
+        this._emit('error', new Event('error'));
+        return;
+      }
+
+      if (message.op === 'close') {
+        const previous = this.readyState;
+        this.readyState = 3;
+        WS_PROXY_SOCKETS.delete(this._id);
+
+        if (previous !== 3) {
+          this._emit('close', new CloseEvent('close', {
+            code: Number(message.code) || 1006,
+            reason: String(message.reason || ''),
+            wasClean: Number(message.code) === 1000
+          }));
+        }
+      }
+    };
+
+    for (const [key, value] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) {
+      RiseTransferWebSocket[key] = value;
+      RiseTransferWebSocket.prototype[key] = value;
+    }
+
+    return RiseTransferWebSocket;
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || event.origin !== window.location.origin) {
+      return;
+    }
+
+    const data = event.data;
+
+    if (!data || typeof data !== 'object' || data.channel !== WS_PROXY_CHANNEL || data.dir !== 'to-page') {
+      return;
+    }
+
+    const socket = WS_PROXY_SOCKETS.get(String(data.id || ''));
+
+    if (socket) {
+      socket._handle(data);
+    }
+  });
+
   function resolveTransferAddress(raw) {
     let s = String(raw === undefined || raw === null ? '' : raw).trim();
 
@@ -225,7 +475,14 @@
     }
 
     current.state = 'loading';
-    current.joinServer(target, name);
+    const previousWebSocket = window.WebSocket;
+
+    try {
+      window.WebSocket = createTransferWebSocketClass();
+      current.joinServer(target, name);
+    } finally {
+      window.WebSocket = previousWebSocket;
+    }
   }
 
   function install() {
