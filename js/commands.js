@@ -86,7 +86,8 @@
   const COMMAND_KEYS = {
     help: { desc: 'command.help.description' },
     bind: { desc: 'command.bind.description' },
-    config: { desc: 'command.config.description', usage: 'command.config.usage' }
+    config: { desc: 'command.config.description', usage: 'command.config.usage' },
+    transfer: { desc: 'command.transfer.description', usage: 'command.transfer.usage' }
   };
 
   const COMMANDS = [
@@ -107,6 +108,12 @@
       aliases: ['config', 'configs', 'cfg', 'settings', 'c'],
       desc: 'Allows you to save/load configuration files',
       usage: 'Usage: .config save/load/list/folder'
+    },
+    {
+      name: 'transfer',
+      aliases: ['transfer'],
+      desc: 'Force-connects to a multiplayer server through the original WebSocket client (auto-selects ws/wss, default ports 80/443)',
+      usage: 'Usage: .transfer ip[:port]'
     }
   ];
 
@@ -1040,6 +1047,136 @@
     emit(out, tr('command.config.actions', CONFIG_ACTIONS));
   }
 
+  function parseTransferTarget(raw) {
+    let s = String(raw === undefined || raw === null ? '' : raw).trim();
+
+    if (!s || /\s/.test(s)) {
+      return '';
+    }
+
+    let scheme = '';
+    const schemeMatch = s.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+
+    if (schemeMatch) {
+      scheme = schemeMatch[1].toLowerCase();
+
+      if (scheme !== 'ws' && scheme !== 'wss') {
+        return '';
+      }
+
+      s = s.slice(schemeMatch[0].length);
+    }
+
+    if (!s || /[\/?#@\s]/.test(s)) {
+      return '';
+    }
+
+    let host = '';
+    let portText = '';
+
+    if (s.startsWith('[')) {
+      const close = s.indexOf(']');
+
+      if (close < 0) {
+        return '';
+      }
+
+      host = s.slice(1, close);
+      const rest = s.slice(close + 1);
+
+      if (rest) {
+        if (!rest.startsWith(':') || rest.length === 1) {
+          return '';
+        }
+
+        portText = rest.slice(1);
+      }
+    } else {
+      const colon = s.indexOf(':');
+
+      if (colon < 0) {
+        host = s;
+      } else if (s.indexOf(':', colon + 1) >= 0) {
+        return '';
+      } else {
+        host = s.slice(0, colon);
+        portText = s.slice(colon + 1);
+
+        if (!portText) {
+          return '';
+        }
+      }
+
+      if (!host || !/^[a-z0-9.-]+$/i.test(host)) {
+        return '';
+      }
+    }
+
+    if (!host) {
+      return '';
+    }
+
+    if (portText && !/^[0-9]{1,5}$/.test(portText)) {
+      return '';
+    }
+
+    if (!scheme) {
+      const bare = host.toLowerCase();
+      const loopback = bare === 'localhost' || bare === '::1' || /^127\./.test(bare);
+      const explicitPort = portText ? Number(portText) : 0;
+
+      if (loopback) {
+        scheme = 'ws';
+      } else if (location.protocol === 'https:' || explicitPort === 443) {
+        scheme = 'wss';
+      } else {
+        scheme = 'ws';
+      }
+    }
+
+    const port = portText ? Number(portText) : (scheme === 'wss' ? 443 : 80);
+
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return '';
+    }
+
+    let parsed;
+
+    try {
+      parsed = new URL((host.includes(':') ? 'ws://[' + host + ']:' : 'ws://' + host + ':') + port);
+    } catch {
+      return '';
+    }
+
+    return scheme + '://' + parsed.hostname + ':' + port;
+  }
+
+  function commandTransfer(out, args) {
+    if (args.length !== 2) {
+      emit(out, tr('command.transfer.invalid', 'Invalid address. Usage: .transfer ip[:port]'));
+      return;
+    }
+
+    const target = parseTransferTarget(args[1]);
+
+    if (!target) {
+      emit(out, tr('command.transfer.invalid', 'Invalid address. Usage: .transfer ip[:port]'));
+      return;
+    }
+
+    if (!findGameFrame()) {
+      emit(out, tr('command.transfer.nogame', 'Game is not ready'));
+      return;
+    }
+
+    sendToGame({
+      channel: 'rise-command',
+      type: 'transfer',
+      address: target
+    });
+    emit(out, trf('command.transfer.sending', 'Transferring to %s…', target));
+  }
+
   function dispatch(line, chatInput) {
     const out = [];
     const pack = (code) => ({ code, out });
@@ -1081,6 +1218,8 @@
         commandBind(out, args);
       } else if (command.name === 'config') {
         commandConfig(out, args);
+      } else if (command.name === 'transfer') {
+        commandTransfer(out, args);
       }
     } catch {
 

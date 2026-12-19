@@ -16,6 +16,218 @@
     }
   }
 
+  function resolveTransferAddress(raw) {
+    let s = String(raw === undefined || raw === null ? '' : raw).trim();
+
+    if (!s || /\s/.test(s)) {
+      return '';
+    }
+
+    let scheme = '';
+    const schemeMatch = s.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+
+    if (schemeMatch) {
+      scheme = schemeMatch[1].toLowerCase();
+
+      if (scheme !== 'ws' && scheme !== 'wss') {
+        return '';
+      }
+
+      s = s.slice(schemeMatch[0].length);
+    }
+
+    if (!s || /[\/?#@\s]/.test(s)) {
+      return '';
+    }
+
+    let host = '';
+    let portText = '';
+
+    if (s.startsWith('[')) {
+      const close = s.indexOf(']');
+
+      if (close < 0) {
+        return '';
+      }
+
+      host = s.slice(1, close);
+      const rest = s.slice(close + 1);
+
+      if (rest) {
+        if (!rest.startsWith(':') || rest.length === 1) {
+          return '';
+        }
+
+        portText = rest.slice(1);
+      }
+    } else {
+      const colon = s.indexOf(':');
+
+      if (colon < 0) {
+        host = s;
+      } else if (s.indexOf(':', colon + 1) >= 0) {
+        return '';
+      } else {
+        host = s.slice(0, colon);
+        portText = s.slice(colon + 1);
+
+        if (!portText) {
+          return '';
+        }
+      }
+
+      if (!host || !/^[a-z0-9.-]+$/i.test(host)) {
+        return '';
+      }
+    }
+
+    if (!host) {
+      return '';
+    }
+
+    if (portText && !/^[0-9]{1,5}$/.test(portText)) {
+      return '';
+    }
+
+    if (!scheme) {
+      const bare = host.toLowerCase();
+      const loopback = bare === 'localhost' || bare === '::1' || /^127\./.test(bare);
+      const explicitPort = portText ? Number(portText) : 0;
+
+      if (loopback) {
+        scheme = 'ws';
+      } else if (location.protocol === 'https:' || explicitPort === 443) {
+        scheme = 'wss';
+      } else {
+        scheme = 'ws';
+      }
+    }
+
+    const port = portText ? Number(portText) : (scheme === 'wss' ? 443 : 80);
+
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return '';
+    }
+
+    let parsed;
+
+    try {
+      parsed = new URL((host.includes(':') ? 'ws://[' + host + ']:' : 'ws://' + host + ':') + port);
+    } catch {
+      return '';
+    }
+
+    return scheme + '://' + parsed.hostname + ':' + port;
+  }
+
+  async function transferToServer(raw) {
+    const target = resolveTransferAddress(raw);
+
+    if (!target) {
+      return;
+    }
+
+    const game = window.game;
+
+    if (!game || typeof game.joinServer !== 'function') {
+      return;
+    }
+
+    try {
+      if (game.ui && typeof game.ui.hideInput === 'function') {
+        game.ui.hideInput();
+      }
+    } catch {
+
+    }
+
+    try {
+      if (game.p2pHost && typeof game.p2pHost.close === 'function') {
+        game.p2pHost.close();
+      }
+    } catch {
+
+    }
+
+    try {
+      const guest = game.p2pGuest;
+
+      if (guest) {
+        game.p2pGuest = null;
+
+        if (typeof guest.leave === 'function') {
+          guest.leave();
+        }
+      }
+    } catch {
+
+    }
+
+    try {
+      if (game.net && typeof game.net.close === 'function') {
+        game.net.close();
+      }
+    } catch {
+
+    }
+
+    try {
+      game.net = null;
+    } catch {
+
+    }
+
+    if (game.worldMeta && game.worldMeta.xzduel) {
+      try {
+        if (typeof game.quitToTitle === 'function') {
+          const leaving = game.quitToTitle();
+
+          if (leaving && typeof leaving.then === 'function') {
+            await leaving;
+          }
+        }
+      } catch {
+
+      }
+    }
+
+    const current = window.game;
+
+    if (!current || typeof current.joinServer !== 'function') {
+      return;
+    }
+
+    const settings = current.settings || {};
+    let rawName = (typeof Account !== 'undefined' && Account.loggedIn && Account.name) || settings.netName || ('Web' + Math.floor(9000 * Math.random() + 1000));
+    let name = String(rawName).replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+
+    if (!name) {
+      name = 'Web' + Math.floor(9000 * Math.random() + 1000);
+    }
+
+    settings.netUrl = target;
+    settings.netName = name;
+
+    try {
+      if (typeof current.saveSettings === 'function') {
+        current.saveSettings();
+      }
+    } catch {
+
+    }
+
+    try {
+      if (current.ui && typeof current.ui.hideInput === 'function') {
+        current.ui.hideInput();
+      }
+    } catch {
+
+    }
+
+    current.state = 'loading';
+    current.joinServer(target, name);
+  }
+
   function install() {
     const orig = window.runCommand;
 
@@ -189,6 +401,10 @@
 
     if (data.type === 'restore-chat') {
       restoreChat();
+    }
+
+    if (data.type === 'transfer') {
+      transferToServer(data.address);
     }
   });
 
