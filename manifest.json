@@ -80,6 +80,7 @@
         "modules/Misc/PossessedAI.js",
         "modules/Misc/CookieLogin.js",
         "js/main.js",
+        "js/resourcepacks.js",
         "js/commands.js",
         "extension/page.js"
       ],
@@ -105,6 +106,7 @@
       "js": [
         "extension/native-guard.js",
         "extension/potato-chat-commands.js",
+        "extension/potato-resourcepack.js",
         "extension/potato-game-bridge.js",
         "extension/creative-legacy.js",
         "modules/Visual/ESP.js",

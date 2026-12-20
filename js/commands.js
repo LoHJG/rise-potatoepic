@@ -87,7 +87,8 @@
     help: { desc: 'command.help.description' },
     bind: { desc: 'command.bind.description' },
     config: { desc: 'command.config.description', usage: 'command.config.usage' },
-    transfer: { desc: 'command.transfer.description', usage: 'command.transfer.usage' }
+    transfer: { desc: 'command.transfer.description', usage: 'command.transfer.usage' },
+    resourcepack: { desc: 'command.resourcepack.description', usage: 'command.resourcepack.usage' }
   };
 
   const COMMANDS = [
@@ -114,6 +115,12 @@
       aliases: ['transfer'],
       desc: 'Force-connects to a multiplayer server through the original WebSocket client (auto-selects ws/wss, default ports 80/443)',
       usage: 'Usage: .transfer ip[:port]'
+    },
+    {
+      name: 'resourcepack',
+      aliases: ['resourcepack', 'rp'],
+      desc: 'Import and manage client-side resource packs (blocks, items and entities)',
+      usage: 'Usage: .resourcepack <import|load|unload|list|delete>'
     }
   ];
 
@@ -1047,6 +1054,138 @@
     emit(out, tr('command.config.actions', CONFIG_ACTIONS));
   }
 
+  function rpOut(text, color) {
+    const c = color || '#FFFFFF';
+
+    return { text, color: c, parts: [[text, c]] };
+  }
+
+  function commandResourcePack(out, args) {
+    const api = window.__riseResourcePacks;
+    const rawSub = String(args[1] === undefined || args[1] === null ? '' : args[1]).toLowerCase();
+    const subMap = {
+      i: 'import',
+      import: 'import',
+      l: 'load',
+      load: 'load',
+      ul: 'unload',
+      unload: 'unload',
+      list: 'list',
+      d: 'delete',
+      delete: 'delete'
+    };
+    const sub = subMap[rawSub];
+
+    if (!api) {
+      emit(out, tr('command.resourcepack.unavailable', 'Resource pack manager is not ready'));
+      return;
+    }
+
+    if (!sub || sub === 'import' && args.length !== 2 || sub === 'list' && args.length !== 2) {
+      emit(out, tr('command.resourcepack.invalid', 'Invalid resource pack command. Usage: .resourcepack <import|load|unload|list|delete>'));
+      return;
+    }
+
+    if (sub === 'import') {
+      emit(out, tr('command.resourcepack.importing', 'Select a resource pack ZIP file…'));
+      api.pickAndImport().then((result) => {
+        if (!result || result.canceled) {
+          return;
+        }
+
+        const lines = [];
+
+        for (const name of result.imported || []) {
+          lines.push(rpOut(trf('command.resourcepack.imported', 'Imported resource pack: %s', name), '#7CFFB2'));
+        }
+
+        for (const error of result.errors || []) {
+          const extra = error.error === 'notzip' ? tr('command.resourcepack.notzip', 'Not a valid ZIP file') : String(error.error || '');
+          const label = String(error.name || '') + (extra ? ' (' + extra + ')' : '');
+
+          lines.push(rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', label), '#FF8888'));
+        }
+
+        if (lines.length) {
+          sendOutput(lines);
+        }
+      }).catch((error) => {
+        sendOutput([rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', String(error && error.message || error)), '#FF8888')]);
+      });
+      return;
+    }
+
+    const name = args.slice(2).join(' ').trim();
+
+    if (sub !== 'list' && !name) {
+      emit(out, tr('command.resourcepack.emptyname', 'Missing resource pack name'));
+      return;
+    }
+
+    if (sub === 'list') {
+      api.list().then((items) => {
+        const lines = [];
+
+        if (!items || !items.length) {
+          lines.push(rpOut(tr('command.resourcepack.nopacks', 'No resource packs imported'), '#AAAAAA'));
+        } else {
+          lines.push(rpOut(tr('command.resourcepack.listheader', 'Resource packs:'), '#FFFFFF'));
+
+          for (const item of items) {
+            const tag = item.loaded
+              ? trf('command.resourcepack.loadedtag', '[loaded #%s]', item.order)
+              : tr('command.resourcepack.unloadedtag', '[not loaded]');
+
+            lines.push(rpOut((item.loaded ? '' : '') + tag + ' ' + item.name, item.loaded ? '#7CFFB2' : '#AAAAAA'));
+          }
+        }
+
+        sendOutput(lines);
+      }).catch((error) => {
+        sendOutput([rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', String(error && error.message || error)), '#FF8888')]);
+      });
+      return;
+    }
+
+    if (sub === 'load') {
+      api.load(name).then((result) => {
+        if (result && result.ok) {
+          sendOutput([rpOut(trf('command.resourcepack.loaded', 'Loaded resource pack: %s (#%s)', result.name, result.order), '#7CFFB2')]);
+        } else {
+          sendOutput([rpOut(trf('command.resourcepack.notfound', 'Resource pack not found: %s', result && result.name || name), '#FF8888')]);
+        }
+      }).catch((error) => {
+        sendOutput([rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', String(error && error.message || error)), '#FF8888')]);
+      });
+      return;
+    }
+
+    if (sub === 'unload') {
+      api.unload(name).then((result) => {
+        if (result && result.ok) {
+          sendOutput([rpOut(trf('command.resourcepack.unloaded', 'Unloaded resource pack: %s', result.name), '#FFD24A')]);
+        } else {
+          sendOutput([rpOut(trf('command.resourcepack.notfound', 'Resource pack not found: %s', result && result.name || name), '#FF8888')]);
+        }
+      }).catch((error) => {
+        sendOutput([rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', String(error && error.message || error)), '#FF8888')]);
+      });
+      return;
+    }
+
+    if (sub === 'delete') {
+      api.deletePack(name).then((result) => {
+        if (result && result.ok) {
+          sendOutput([rpOut(trf('command.resourcepack.deleted', 'Deleted resource pack: %s', result.name), '#FFD24A')]);
+        } else {
+          sendOutput([rpOut(trf('command.resourcepack.notfound', 'Resource pack not found: %s', result && result.name || name), '#FF8888')]);
+        }
+      }).catch((error) => {
+        sendOutput([rpOut(trf('command.resourcepack.importfailed', 'Import failed: %s', String(error && error.message || error)), '#FF8888')]);
+      });
+    }
+  }
+
   function parseTransferTarget(raw) {
     let s = String(raw === undefined || raw === null ? '' : raw).trim();
 
@@ -1220,6 +1359,8 @@
         commandConfig(out, args);
       } else if (command.name === 'transfer') {
         commandTransfer(out, args);
+      } else if (command.name === 'resourcepack') {
+        commandResourcePack(out, args);
       }
     } catch {
 
@@ -2167,6 +2308,135 @@
     return out.map(({ low, ...rest }) => rest);
   }
 
+  const RESOURCEPACK_SUBS = [
+    { name: 'import', aliases: ['i'], key: 'command.resourcepack.sub.import', fallback: 'Import a resource pack ZIP (persisted)', space: false },
+    { name: 'load', aliases: ['l'], key: 'command.resourcepack.sub.load', fallback: 'Load a resource pack; later loaded overrides earlier', space: true },
+    { name: 'unload', aliases: ['ul'], key: 'command.resourcepack.sub.unload', fallback: 'Unload a loaded resource pack', space: true },
+    { name: 'list', aliases: [], key: 'command.resourcepack.sub.list', fallback: 'List imported resource packs', space: false },
+    { name: 'delete', aliases: ['d'], key: 'command.resourcepack.sub.delete', fallback: 'Delete a resource pack from storage', space: true }
+  ];
+
+  function resourcepackProvider(ctx) {
+    const args = ctx.args || [];
+    const cmd = ctx.cmdLow === 'rp' ? 'rp' : 'resourcepack';
+
+    if (args.length === 1) {
+      const query = String(args[0] === undefined || args[0] === null ? '' : args[0]).toLowerCase();
+      const ranked = [];
+
+      for (let orderIndex = 0; orderIndex < RESOURCEPACK_SUBS.length; orderIndex++) {
+        const item = RESOURCEPACK_SUBS[orderIndex];
+        const names = [item.name].concat(item.aliases);
+        let rank = 0;
+
+        if (!query) {
+          rank = 1;
+        } else if (item.name === query || item.aliases.includes(query)) {
+          rank = 3;
+        } else if (item.name.startsWith(query)) {
+          rank = 2;
+        } else if (item.aliases.some((alias) => alias.startsWith(query))) {
+          rank = 1;
+        } else {
+          continue;
+        }
+
+        const aliasText = item.aliases.length ? ' (' + item.aliases.join('/') + ')' : '';
+
+        ranked.push({
+          rank,
+          orderIndex,
+          name: item.name,
+          primary: item.name,
+          secondary: tr(item.key, item.fallback),
+          meta: '.' + cmd + ' ' + item.name + aliasText,
+          token: item.name,
+          argIndex: 0,
+          appendSpace: item.space
+        });
+      }
+
+      ranked.sort((a, b) => {
+        if (b.rank !== a.rank) {
+          return b.rank - a.rank;
+        }
+
+        return a.orderIndex - b.orderIndex;
+      });
+
+      return ranked.map(({ rank, orderIndex, name, ...rest }) => rest);
+    }
+
+    if (args.length === 2) {
+      const rawSub = String(args[0] === undefined || args[0] === null ? '' : args[0]).toLowerCase();
+      const map = { i: 'import', import: 'import', l: 'load', load: 'load', ul: 'unload', unload: 'unload', d: 'delete', delete: 'delete', list: 'list' };
+      const sub = map[rawSub] || rawSub;
+
+      if (sub !== 'load' && sub !== 'unload' && sub !== 'delete') {
+        return [];
+      }
+
+      const api = window.__riseResourcePacks;
+
+      if (!api || typeof api.getPacks !== 'function') {
+        return [];
+      }
+
+      const query = String(args[1] === undefined || args[1] === null ? '' : args[1]).toLowerCase();
+      const out = [];
+
+      for (const item of api.getPacks() || []) {
+        const name = String(item && item.name || '');
+
+        if (!name) {
+          continue;
+        }
+
+        if (sub === 'unload' && !item.loaded) {
+          continue;
+        }
+
+        const low = name.toLowerCase();
+
+        if (query && !low.startsWith(query)) {
+          continue;
+        }
+
+        const state = item.loaded
+          ? trf('command.resourcepack.suggestion.loaded', 'loaded #%s', item.order)
+          : tr('command.resourcepack.suggestion.unloaded', 'not loaded');
+
+        out.push({
+          primary: name,
+          secondary: state,
+          meta: '.' + cmd + ' ' + sub + ' ' + name,
+          token: name,
+          argIndex: 1,
+          appendSpace: false,
+          low,
+          loaded: Boolean(item.loaded),
+          order: Number(item.order) || 0
+        });
+      }
+
+      out.sort((a, b) => {
+        if (a.loaded !== b.loaded) {
+          return a.loaded ? -1 : 1;
+        }
+
+        if (a.loaded && b.loaded) {
+          return a.order - b.order;
+        }
+
+        return a.low < b.low ? -1 : a.low > b.low ? 1 : 0;
+      });
+
+      return out.map(({ low, loaded, order, ...rest }) => rest);
+    }
+
+    return [];
+  }
+
   function providerFor(cmdLow) {
     if (BIND_ALIASES.includes(cmdLow)) {
       return bindProvider;
@@ -2174,6 +2444,10 @@
 
     if (CONFIG_ALIASES.includes(cmdLow)) {
       return configProvider;
+    }
+
+    if (cmdLow === 'resourcepack' || cmdLow === 'rp') {
+      return resourcepackProvider;
     }
 
     return null;
