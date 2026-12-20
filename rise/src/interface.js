@@ -6,7 +6,7 @@ export function createInterface(H) {
   const IF = MODS.find((m) => m.n === "Interface");
   const CLICKGUI = MODS.find((m) => m.n === "Click GUI");
   const MCF = { f: FT.P, s: 15, h: 9 };
-  const col = (c, a = 1) => C(c[0], c[1], c[2], a);
+  const col = (c, a = 1) => C(c[0], c[1], c[2], c[3] === undefined ? a : c[3]);
   const GRAY = [204, 204, 204];
   const G170 = [170, 170, 170];
 
@@ -1524,10 +1524,33 @@ export function createInterface(H) {
 
   function chatHexRgb(hex) {
     if (typeof hex !== 'string') return null;
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-    if (!m) return null;
-    const v = m[1];
-    return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+    const text = hex.trim();
+    let m = /^#?([0-9a-f]{6})$/i.exec(text);
+    if (m) {
+      const v = m[1];
+      return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+    }
+    m = /^#([0-9a-f]{8})$/i.exec(text);
+    if (m) {
+      const v = m[1];
+      return [
+        parseInt(v.slice(0, 2), 16),
+        parseInt(v.slice(2, 4), 16),
+        parseInt(v.slice(4, 6), 16),
+        parseInt(v.slice(6, 8), 16) / 255
+      ];
+    }
+    m = /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+%?))?\s*\)$/i.exec(text);
+    if (m) {
+      const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+      let a = 1;
+      if (m[4] !== undefined) {
+        a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      }
+      return [clamp(parseFloat(m[1]), 0, 255), clamp(parseFloat(m[2]), 0, 255), clamp(parseFloat(m[3]), 0, 255), clamp(a, 0, 1)];
+    }
+    if (text.toLowerCase() === 'transparent') return [0, 0, 0, 0];
+    return null;
   }
   function chatRunText(body, color, x, y, size) {
     let tx = x;
