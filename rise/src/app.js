@@ -2,7 +2,42 @@ import { ImGui, ImGuiImplWeb, ImVec2, ImVec4 } from "../vendor/imgui.js";
 import { createInterface } from "./interface.js";
 import { LOCALES, loadLocales, createLocalization } from "./localization.js";
 
-const canvas = document.getElementById("rise-direct-canvas") || document.getElementById("c");
+export async function startRiseImGui() {
+if (globalThis.__RISE_IMGUI_GAME__ === true && !globalThis.__riseAssetFetchWrapped) {
+  const assets = globalThis.__RISE_EMBEDDED_ASSETS__ || {};
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  const assetResponse = (dataUrl) => {
+    const comma = dataUrl.indexOf(",");
+    if (comma < 0) return new Response("", { status: 404 });
+    const meta = dataUrl.slice(5, comma);
+    const mime = meta.replace(";base64", "");
+    const body = dataUrl.slice(comma + 1);
+    if (!meta.endsWith(";base64")) {
+      return new Response(decodeURIComponent(body), { status: 200, headers: { "Content-Type": mime } });
+    }
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Response(bytes, { status: 200, headers: { "Content-Type": mime } });
+  };
+  globalThis.fetch = function riseHostFetch(input, init) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.indexOf("chrome-extension://") === 0) {
+      const marker = url.indexOf("/rise/");
+      if (marker >= 0) {
+        const dataUrl = assets[url.slice(marker + 6)];
+        return Promise.resolve(dataUrl ? assetResponse(dataUrl) : new Response("", { status: 404 }));
+      }
+    }
+    return nativeFetch(input, init);
+  };
+  globalThis.__riseAssetFetchWrapped = true;
+}
+const GAME_HOST = globalThis.__RISE_IMGUI_GAME__ === true;
+const HOST_PARENT_ORIGIN = "https://www.bilibili.com";
+const canvas = GAME_HOST
+  ? (globalThis.__RISE_CANVAS__ || (window.game && window.game.renderer && window.game.renderer.canvas))
+  : (document.getElementById("rise-direct-canvas") || document.getElementById("c"));
 const RISE_BASE = globalThis.__RISE_BASE__ || "";
 const LANG_MAPS = await loadLocales(RISE_BASE);
 const I18N = createLocalization(LANG_MAPS);
@@ -10,14 +45,29 @@ window.__riseI18n = I18N;
 const dpr = Math.min(2, window.devicePixelRatio || 1);
 const mcv = document.createElement("canvas");
 const mc = mcv.getContext("2d");
-canvas.width = Math.max(1, Math.round((document.documentElement.clientWidth || window.innerWidth || 1) * dpr));
-canvas.height = Math.max(1, Math.round((document.documentElement.clientHeight || window.innerHeight || 1) * dpr));
-
+if (!GAME_HOST) {
+  canvas.width = Math.max(1, Math.round((document.documentElement.clientWidth || window.innerWidth || 1) * dpr));
+  canvas.height = Math.max(1, Math.round((document.documentElement.clientHeight || window.innerHeight || 1) * dpr));
+}
 await ImGuiImplWeb.Init({ canvas, backend: "webgl2" });
 const gl = canvas.getContext("webgl2");
 
 const js = async (u) => (await fetch(u)).json();
 const MODS = globalThis.__RISE_MODULES__ || [];
+let paletteRemote = null;
+if (GAME_HOST) {
+  window.__risePalette = {
+    isOpen() { return Boolean(paletteRemote && paletteRemote.open); },
+    state() { return paletteRemote; }
+  };
+  globalThis.__riseSetValue = (name, field, value) => {
+    try {
+      window.parent.postMessage({ channel: "rise-imgui", type: "setValue", name, field, value }, HOST_PARENT_ORIGIN);
+    } catch {
+
+    }
+  };
+}
 const [THEMES, KC, FLAGS] = await Promise.all([
   js(RISE_BASE + "data/themes695.json"), js(RISE_BASE + "data/keycolors.json"), js(RISE_BASE + "data/flags.json"),
 ]);
@@ -105,7 +155,10 @@ async function imgTex(url, w, h) {
 }
 
 const TEX = {};
-TEX.wurst = await imgTex(RISE_BASE + "assets/wurst.png", 758, 192);
+const WURST_URL = GAME_HOST && globalThis.__RISE_EMBEDDED_ASSETS__ && globalThis.__RISE_EMBEDDED_ASSETS__["assets/wurst.png"]
+  ? globalThis.__RISE_EMBEDDED_ASSETS__["assets/wurst.png"]
+  : RISE_BASE + "assets/wurst.png";
+TEX.wurst = await imgTex(WURST_URL, 758, 192);
 TEX.flag = {};
 for (const k in FLAGS) TEX.flag[k] = await imgTex("data:image/png;base64," + FLAGS[k], 30, 30);
 
@@ -133,7 +186,11 @@ function readHudLayout() {
   hudLayoutAt = now;
 
   try {
-    hudLayoutData = JSON.parse(localStorage.getItem("rise.hud.layout") || "{}") || {};
+    if (GAME_HOST) {
+      hudLayoutData = globalThis.__RISE_HUD_LAYOUT__ && typeof globalThis.__RISE_HUD_LAYOUT__ === "object" ? globalThis.__RISE_HUD_LAYOUT__ : {};
+    } else {
+      hudLayoutData = JSON.parse(localStorage.getItem("rise.hud.layout") || "{}") || {};
+    }
   } catch {
     hudLayoutData = {};
   }
@@ -153,10 +210,17 @@ function applyGameScreen(value) {
 }
 
 function inGameScreen() {
-  
+  if (GAME_HOST) {
+    try {
+      return Boolean(window.game && window.game.state === "play");
+    } catch {
+      return false;
+    }
+  }
+
   if (!SCREEN_SEEN) return true;
   if (!SCREEN) return false;
-  
+
   return performance.now() - SCREEN_AT < 400;
 }
 
@@ -166,19 +230,460 @@ function collectFrost(x, y, w, h, radius, corner) {
   frostRadius = radius;
 }
 
+let blurPending = null;
+let blurGfx = null;
+let espGlowPending = null;
+let glowGfx = null;
+const blurKernels = new Map();
+
 function flushFrost() {
   const rects = frostRects || [];
+  frostRects = null;
+  blurPending = GAME_HOST && rects.length ? rects : null;
+}
 
-  if (typeof globalThis.__riseFrostLayer === "function") {
-    try {
-      globalThis.__riseFrostLayer(rects, frostRadius);
-    } catch {
+function interfaceNumber(name, fallback) {
+  const mod = MODS.find((item) => item.n === "Interface");
+  if (!mod || !Array.isArray(mod.x)) return fallback;
+  const entry = mod.x.find((value) => value.n === name || value.f === name);
+  if (!entry) return fallback;
+  const value = Number(entry.v);
+  return Number.isFinite(value) ? value : fallback;
+}
 
+function blurKernel(radius) {
+  const hit = blurKernels.get(radius);
+  if (hit) return hit;
+  const kernel = new Float32Array(64);
+  const half = radius / 2;
+  let sum = 0;
+  for (let i = 0; i < radius; i += 1) {
+    const x = i / half;
+    kernel[i] = Math.exp(-0.5 * x * x) / (Math.abs(half) * 2.5066283);
+    sum += i > 0 ? kernel[i] * 2 : kernel[0];
+  }
+  for (let i = 0; i < radius; i += 1) kernel[i] /= sum;
+  blurKernels.set(radius, kernel);
+  return kernel;
+}
+
+function makeGlProgram(vsSource, fsSource, uniforms) {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, vsSource);
+  gl.compileShader(vs);
+  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(vs) || "vertex shader");
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, fsSource);
+  gl.compileShader(fs);
+  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(fs) || "fragment shader");
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link");
+  const u = {};
+  for (const name of uniforms) u[name] = gl.getUniformLocation(program, name);
+  return { program, u };
+}
+
+function makeBlurTarget(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fbo };
+}
+
+function disposeBlurGfx() {
+  if (!blurGfx) return;
+  try {
+    for (const target of [blurGfx.scene, blurGfx.mask, blurGfx.out]) {
+      if (!target) continue;
+      gl.deleteFramebuffer(target.fbo);
+      gl.deleteTexture(target.tex);
+    }
+    if (blurGfx.blurProg) gl.deleteProgram(blurGfx.blurProg.program);
+    if (blurGfx.maskProg) gl.deleteProgram(blurGfx.maskProg.program);
+    if (blurGfx.blurVao) gl.deleteVertexArray(blurGfx.blurVao);
+    if (blurGfx.maskVao) gl.deleteVertexArray(blurGfx.maskVao);
+  } catch {
+
+  }
+  blurGfx = null;
+}
+
+function ensureBlurGfx(w, h) {
+  if (!blurGfx) {
+    const blurProg = makeGlProgram(
+      "#version 300 es\nout vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+      "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform sampler2D u_diffuse_sampler;\nuniform sampler2D u_other_sampler;\nuniform vec2 u_texel_size;\nuniform vec2 u_direction;\nuniform float u_radius;\nuniform float u_kernel[64];\nvoid main() {\n  vec2 uv = vUv;\n  float alpha = texture(u_other_sampler, uv).a;\n  if (u_direction.x == 0.0 && alpha == 0.0) discard;\n  vec4 color = texture(u_diffuse_sampler, uv) * u_kernel[0];\n  for (int i = 1; i < 64; i++) {\n    if (float(i) >= u_radius) break;\n    float f = float(i);\n    vec2 offset = f * u_texel_size * u_direction;\n    color += texture(u_diffuse_sampler, uv - offset) * u_kernel[i];\n    color += texture(u_diffuse_sampler, uv + offset) * u_kernel[i];\n  }\n  fragColor = vec4(color.rgb, u_direction.x == 0.0 ? alpha : 1.0);\n}\n",
+      ["u_diffuse_sampler", "u_other_sampler", "u_texel_size", "u_direction", "u_radius", "u_kernel"]
+    );
+    const maskProg = makeGlProgram(
+      "#version 300 es\nuniform vec2 u_res;\nuniform vec4 u_rect;\nout vec2 vPos;\nvoid main() {\n  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));\n  vec2 px = u_rect.xy + c * u_rect.zw;\n  gl_Position = vec4(px.x / u_res.x * 2.0 - 1.0, 1.0 - px.y / u_res.y * 2.0, 0.0, 1.0);\n  vPos = c * u_rect.zw;\n}\n",
+      "#version 300 es\nprecision highp float;\nin vec2 vPos;\nout vec4 fragColor;\nuniform vec2 u_size;\nuniform float u_radius;\nvoid main() {\n  vec2 halfSize = u_size * 0.5;\n  float r = clamp(u_radius, 0.0, min(halfSize.x, halfSize.y));\n  vec2 q = abs(vPos - halfSize) - halfSize + r;\n  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n  fragColor = vec4(1.0, 1.0, 1.0, clamp(0.5 - d, 0.0, 1.0));\n}\n",
+      ["u_res", "u_rect", "u_size", "u_radius"]
+    );
+    blurGfx = {
+      w: 0,
+      h: 0,
+      scene: null,
+      mask: null,
+      out: null,
+      blurProg,
+      maskProg,
+      blurVao: gl.createVertexArray(),
+      maskVao: gl.createVertexArray()
+    };
+  }
+
+  if (blurGfx.w === w && blurGfx.h === h) return blurGfx;
+  if (blurGfx.scene) {
+    for (const target of [blurGfx.scene, blurGfx.mask, blurGfx.out]) {
+      gl.deleteFramebuffer(target.fbo);
+      gl.deleteTexture(target.tex);
+    }
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  blurGfx.scene = makeBlurTarget(w, h);
+  blurGfx.mask = makeBlurTarget(w, h);
+  blurGfx.out = makeBlurTarget(w, h);
+  blurGfx.w = w;
+  blurGfx.h = h;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return blurGfx;
+}
+
+function renderImGuiBlur() {
+  const rects = blurPending;
+  blurPending = null;
+  if (!GAME_HOST || !rects || !rects.length) return;
+  const w = canvas.width | 0;
+  const h = canvas.height | 0;
+  const cw = canvas.clientWidth || window.innerWidth || 1;
+  const ch = canvas.clientHeight || window.innerHeight || 1;
+  if (w < 2 || h < 2) return;
+  const scaleX = w / cw;
+  const scaleY = h / ch;
+  const radius = Math.max(1, Math.min(30, Math.round(interfaceNumber("blurRadius", 12))));
+  const compression = Math.max(0.1, Math.min(10, Number(interfaceNumber("blurCompression", 3)) || 3));
+  const gfx = ensureBlurGfx(w, h);
+  const kernel = blurKernel(radius);
+  const valid = [];
+  for (const rect of rects) {
+    if (!rect) continue;
+    const rw = Number(rect.w) || 0;
+    const rh = Number(rect.h) || 0;
+    if (!(rw > 0.5) || !(rh > 0.5)) continue;
+    valid.push(rect);
+  }
+  if (!valid.length) return;
+  const prev = {
+    fb: gl.getParameter(gl.FRAMEBUFFER_BINDING),
+    viewport: gl.getParameter(gl.VIEWPORT),
+    program: gl.getParameter(gl.CURRENT_PROGRAM),
+    vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+    active: gl.getParameter(gl.ACTIVE_TEXTURE),
+    texture: gl.getParameter(gl.TEXTURE_BINDING_2D),
+    scissor: gl.isEnabled(gl.SCISSOR_TEST),
+    cull: gl.isEnabled(gl.CULL_FACE),
+    depth: gl.isEnabled(gl.DEPTH_TEST),
+    stencil: gl.isEnabled(gl.STENCIL_TEST),
+    blend: gl.isEnabled(gl.BLEND),
+    raster: gl.isEnabled(gl.RASTERIZER_DISCARD),
+    depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+    colorMask: gl.getParameter(gl.COLOR_WRITEMASK)
+  };
+
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.STENCIL_TEST);
+  gl.disable(gl.RASTERIZER_DISCARD);
+  gl.colorMask(true, true, true, true);
+  gl.depthMask(false);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gfx.mask.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(gfx.maskProg.program);
+  gl.bindVertexArray(gfx.maskVao);
+  gl.uniform2f(gfx.maskProg.u.u_res, w, h);
+  for (const rect of valid) {
+    const rw = rect.w * scaleX;
+    const rh = rect.h * scaleY;
+    gl.uniform4f(gfx.maskProg.u.u_rect, rect.x * scaleX, rect.y * scaleY, rw, rh);
+    gl.uniform2f(gfx.maskProg.u.u_size, rw, rh);
+    gl.uniform1f(gfx.maskProg.u.u_radius, Math.max(0, Number(rect.r) || 0) * (scaleX + scaleY) * 0.5);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, gfx.scene.fbo);
+  gl.readBuffer(gl.BACK);
+  gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gfx.out.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.BLEND);
+  gl.useProgram(gfx.blurProg.program);
+  gl.bindVertexArray(gfx.blurVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.scene.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.mask.tex);
+  gl.uniform1i(gfx.blurProg.u.u_diffuse_sampler, 0);
+  gl.uniform1i(gfx.blurProg.u.u_other_sampler, 1);
+  gl.uniform2f(gfx.blurProg.u.u_texel_size, 1 / w, 1 / h);
+  gl.uniform1f(gfx.blurProg.u.u_radius, radius);
+  gl.uniform1fv(gfx.blurProg.u.u_kernel, kernel);
+  gl.uniform2f(gfx.blurProg.u.u_direction, compression, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ZERO);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.out.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.mask.tex);
+  gl.uniform2f(gfx.blurProg.u.u_direction, 0, compression);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
+  gl.viewport(prev.viewport[0], prev.viewport[1], prev.viewport[2], prev.viewport[3]);
+  gl.useProgram(prev.program);
+  gl.bindVertexArray(prev.vao);
+  gl.activeTexture(prev.active);
+  gl.bindTexture(gl.TEXTURE_2D, prev.texture);
+  const setCap = (cap, enabled) => {
+    if (enabled) gl.enable(cap);
+    else gl.disable(cap);
+  };
+  setCap(gl.SCISSOR_TEST, prev.scissor);
+  setCap(gl.CULL_FACE, prev.cull);
+  setCap(gl.DEPTH_TEST, prev.depth);
+  setCap(gl.STENCIL_TEST, prev.stencil);
+  setCap(gl.BLEND, prev.blend);
+  setCap(gl.RASTERIZER_DISCARD, prev.raster);
+  gl.depthMask(prev.depthMask);
+  gl.colorMask(prev.colorMask[0], prev.colorMask[1], prev.colorMask[2], prev.colorMask[3]);
+}
+function captureGlState() {
+  return {
+    fb: gl.getParameter(gl.FRAMEBUFFER_BINDING),
+    viewport: gl.getParameter(gl.VIEWPORT),
+    program: gl.getParameter(gl.CURRENT_PROGRAM),
+    vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+    active: gl.getParameter(gl.ACTIVE_TEXTURE),
+    texture: gl.getParameter(gl.TEXTURE_BINDING_2D),
+    scissor: gl.isEnabled(gl.SCISSOR_TEST),
+    cull: gl.isEnabled(gl.CULL_FACE),
+    depth: gl.isEnabled(gl.DEPTH_TEST),
+    stencil: gl.isEnabled(gl.STENCIL_TEST),
+    blend: gl.isEnabled(gl.BLEND),
+    raster: gl.isEnabled(gl.RASTERIZER_DISCARD),
+    depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+    colorMask: gl.getParameter(gl.COLOR_WRITEMASK)
+  };
+}
+
+function restoreGlState(prev) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
+  gl.viewport(prev.viewport[0], prev.viewport[1], prev.viewport[2], prev.viewport[3]);
+  gl.useProgram(prev.program);
+  gl.bindVertexArray(prev.vao);
+  gl.activeTexture(prev.active);
+  gl.bindTexture(gl.TEXTURE_2D, prev.texture);
+  const setCap = (cap, enabled) => {
+    if (enabled) gl.enable(cap);
+    else gl.disable(cap);
+  };
+  setCap(gl.SCISSOR_TEST, prev.scissor);
+  setCap(gl.CULL_FACE, prev.cull);
+  setCap(gl.DEPTH_TEST, prev.depth);
+  setCap(gl.STENCIL_TEST, prev.stencil);
+  setCap(gl.BLEND, prev.blend);
+  setCap(gl.RASTERIZER_DISCARD, prev.raster);
+  gl.depthMask(prev.depthMask);
+  gl.colorMask(prev.colorMask[0], prev.colorMask[1], prev.colorMask[2], prev.colorMask[3]);
+}
+
+function ensureGlowGfx(w, h) {
+  if (!glowGfx) {
+    const bloomProg = makeGlProgram(
+      "#version 300 es\nout vec2 vUv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  vUv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+      "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform sampler2D u_diffuse_sampler;\nuniform sampler2D u_other_sampler;\nuniform vec2 u_texel_size;\nuniform vec2 u_direction;\nuniform float u_radius;\nuniform float u_kernel[64];\nvoid main() {\n  vec2 uv = vUv;\n  if (u_direction.x == 0.0) {\n    if (texture(u_other_sampler, uv).a > 0.0) discard;\n  }\n  vec4 center = texture(u_diffuse_sampler, uv);\n  vec4 color = center * u_kernel[0];\n  color.rgb *= color.a;\n  for (int i = 0; i < 64; i++) {\n    if (float(i) > u_radius) break;\n    vec2 offset = (u_texel_size * u_direction) * float(i);\n    vec4 left = texture(u_diffuse_sampler, uv - offset);\n    vec4 right = texture(u_diffuse_sampler, uv + offset);\n    left.rgb *= left.a;\n    right.rgb *= right.a;\n    color += (left + right) * u_kernel[i];\n  }\n  color.rgb /= max(color.a, 1e-6);\n  fragColor = color;\n}\n",
+      ["u_diffuse_sampler", "u_other_sampler", "u_texel_size", "u_direction", "u_radius", "u_kernel"]
+    );
+    const primProg = makeGlProgram(
+      "#version 300 es\nlayout(location=0) in vec2 aPos;\nlayout(location=1) in vec4 aColor;\nout vec4 vColor;\nvoid main() {\n  gl_Position = vec4(aPos, 0.0, 1.0);\n  vColor = aColor;\n}\n",
+      "#version 300 es\nprecision highp float;\nin vec4 vColor;\nout vec4 fragColor;\nvoid main() {\n  fragColor = vColor;\n}\n",
+      []
+    );
+    const fullVao = gl.createVertexArray();
+    const primVao = gl.createVertexArray();
+    const primBuf = gl.createBuffer();
+    gl.bindVertexArray(primVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, primBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    glowGfx = {
+      w: 0,
+      h: 0,
+      input: null,
+      out: null,
+      bloomProg,
+      primProg,
+      fullVao,
+      primVao,
+      primBuf
+    };
+  }
+
+  if (glowGfx.w === w && glowGfx.h === h) return glowGfx;
+
+  if (glowGfx.input) {
+    gl.deleteFramebuffer(glowGfx.input.fbo);
+    gl.deleteTexture(glowGfx.input.tex);
+  }
+
+  if (glowGfx.out) {
+    gl.deleteFramebuffer(glowGfx.out.fbo);
+    gl.deleteTexture(glowGfx.out.tex);
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  glowGfx.input = makeBlurTarget(w, h);
+  glowGfx.out = makeBlurTarget(w, h);
+  glowGfx.w = w;
+  glowGfx.h = h;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return glowGfx;
+}
+
+function renderImGuiGlow() {
+  const prims = espGlowPending;
+  espGlowPending = null;
+  if (!GAME_HOST || !prims || !prims.length) return;
+
+  const w = canvas.width | 0;
+  const h = canvas.height | 0;
+  const cw = canvas.clientWidth || window.innerWidth || 1;
+  const ch = canvas.clientHeight || window.innerHeight || 1;
+  if (w < 2 || h < 2) return;
+
+  const radius = Math.max(1, Math.min(30, Math.round(interfaceNumber("bloomRadius", 14))));
+  const compression = Math.max(0.1, Math.min(10, Number(interfaceNumber("bloomCompression", 2)) || 2));
+  const gfx = ensureGlowGfx(w, h);
+  const kernel = blurKernel(radius);
+  const data = [];
+  const pushQuad = (x, y, rw, rh, from, to, alpha) => {
+    const x1 = x / cw * 2 - 1;
+    const y1 = 1 - y / ch * 2;
+    const x2 = (x + rw) / cw * 2 - 1;
+    const y2 = 1 - (y + rh) / ch * 2;
+    const a = alpha === undefined ? 1 : Math.max(0, Math.min(1, Number(alpha) || 0));
+    const r1 = (Number(from[0]) || 0) / 255;
+    const g1 = (Number(from[1]) || 0) / 255;
+    const b1 = (Number(from[2]) || 0) / 255;
+    const r2 = (Number(to[0]) || 0) / 255;
+    const g2 = (Number(to[1]) || 0) / 255;
+    const b2 = (Number(to[2]) || 0) / 255;
+    data.push(
+      x1, y1, r1, g1, b1, a,
+      x2, y1, r2, g2, b2, a,
+      x2, y2, r2, g2, b2, a,
+      x1, y1, r1, g1, b1, a,
+      x2, y2, r2, g2, b2, a,
+      x1, y2, r1, g1, b1, a
+    );
+  };
+
+  for (const prim of prims) {
+    if (!prim) continue;
+    if (prim.kind === "fill") {
+      pushQuad(prim.x, prim.y, prim.w, prim.h, prim.color, prim.color, prim.alpha);
+    } else if (prim.kind === "gradient") {
+      pushQuad(prim.x, prim.y, prim.w, prim.h, prim.from, prim.to, 1);
     }
   }
 
-  frostRects = null;
+  if (!data.length) return;
+
+  const prev = captureGlState();
+  const vertices = new Float32Array(data);
+
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.STENCIL_TEST);
+  gl.disable(gl.RASTERIZER_DISCARD);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.colorMask(true, true, true, true);
+  gl.depthMask(false);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gfx.input.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(gfx.primProg.program);
+  gl.bindVertexArray(gfx.primVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gfx.primBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 6);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gfx.out.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.BLEND);
+  gl.useProgram(gfx.bloomProg.program);
+  gl.bindVertexArray(gfx.fullVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.input.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.input.tex);
+  gl.uniform1i(gfx.bloomProg.u.u_diffuse_sampler, 0);
+  gl.uniform1i(gfx.bloomProg.u.u_other_sampler, 1);
+  gl.uniform2f(gfx.bloomProg.u.u_texel_size, 1 / w, 1 / h);
+  gl.uniform2f(gfx.bloomProg.u.u_direction, compression, 0);
+  gl.uniform1f(gfx.bloomProg.u.u_radius, radius);
+  gl.uniform1fv(gfx.bloomProg.u.u_kernel, kernel);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(gfx.bloomProg.program);
+  gl.bindVertexArray(gfx.fullVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.out.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gfx.input.tex);
+  gl.uniform2f(gfx.bloomProg.u.u_direction, 0, compression);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  restoreGlState(prev);
 }
+
 const C = (r, g, b, a = 1) => ImGui.GetColorU32ImVec4(new ImVec4(r / 255, g / 255, b / 255, a));
 const W_ = (a) => C(255, 255, 255, a);
 const W2 = (a) => C(255, 255, 255, (220 / 255) * a);
@@ -997,6 +1502,7 @@ let rows = [];
 let RECT = null;
 
 function applyGameRect(x, y, w, h) {
+  if (GAME_HOST) return;
   const nx = Number(x);
   const ny = Number(y);
   const nw = Number(w);
@@ -1023,12 +1529,16 @@ const hudOX = () => (RECT ? RECT.x : 0);
 const hudOY = () => (RECT ? RECT.y : 0);
 
 function resize() {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
+  const w = Math.max(1, canvas.clientWidth || window.innerWidth || 1), h = Math.max(1, canvas.clientHeight || window.innerHeight || 1);
+  if (!GAME_HOST) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const bw = canvas.width || Math.round(w * dpr);
+  const bh = canvas.height || Math.round(h * dpr);
   const io = ImGui.GetIO();
   io.DisplaySize = new ImVec2(w, h);
-  io.DisplayFramebufferScale = new ImVec2(canvas.width / w, canvas.height / h);
+  io.DisplayFramebufferScale = new ImVec2(bw / w, bh / h);
 
   if (RECT) st.S = Math.min(2.6, Math.max(0.7, Math.min(RECT.w / 452, RECT.h / 360)));
   else st.S = Math.min(2.6, Math.max(0.7, Math.min(w / 452, h / 360)));
@@ -1347,7 +1857,9 @@ function readConfigList() {
   let list = [];
 
   try {
-    const raw = JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}");
+    const raw = GAME_HOST
+      ? (globalThis.__RISE_CONFIGS__ && typeof globalThis.__RISE_CONFIGS__ === "object" ? globalThis.__RISE_CONFIGS__ : {})
+      : JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}");
 
     if (raw && typeof raw === "object") {
       list = Object.keys(raw)
@@ -1430,10 +1942,94 @@ function scriptScreen() {
   st.tMax = Math.max(0, y - st.tScroll - 7 - PH + 14);
 }
 
+function drawEsp2D() {
+  espGlowPending = null;
+  if (!GAME_HOST) return;
+  const api = globalThis.__riseEsp2D;
+  if (!api || typeof api.draw !== "function") return;
+  const w = canvas.clientWidth || window.innerWidth || 1;
+  const h = canvas.clientHeight || window.innerHeight || 1;
+  const fw = canvas.width || w;
+  const fh = canvas.height || h;
+  const sx = fw / w;
+  const sy = fh / h;
+  const minW = 1 / sx;
+  const minH = 1 / sy;
+  const glowPrims = [];
+  let glow = false;
+  const alphaOf = (alpha) => (alpha === undefined ? 1 : Math.max(0, Math.min(1, Number(alpha) || 0)));
+  const u32 = (color, alpha) => C(color[0], color[1], color[2], alpha);
+  const snapRect = (x, y, rw, rh) => {
+    let x1 = Math.round(x * sx) / sx;
+    let y1 = Math.round(y * sy) / sy;
+    let x2 = Math.round((x + rw) * sx) / sx;
+    let y2 = Math.round((y + rh) * sy) / sy;
+
+    if (x2 - x1 < minW) x2 = x1 + minW;
+    if (y2 - y1 < minH) y2 = y1 + minH;
+
+    return [x1, y1, x2 - x1, y2 - y1];
+  };
+  const fill = (x, y, rw, rh, color, alpha) => {
+    if (!Array.isArray(color) || color.length < 3) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(rw > 0) || !(rh > 0)) return;
+
+    if (glow) {
+      glowPrims.push({ kind: "fill", x, y, w: rw, h: rh, color: color.slice(0, 3), alpha: alphaOf(alpha) });
+      return;
+    }
+
+    const r = snapRect(x, y, rw, rh);
+    D.AddRectFilled(new ImVec2(r[0], r[1]), new ImVec2(r[0] + r[2], r[1] + r[3]), u32(color, alphaOf(alpha)), 0, 0);
+  };
+  const gradient = (x, y, rw, rh, from, to) => {
+    if (!Array.isArray(from) || !Array.isArray(to) || from.length < 3 || to.length < 3) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(rw > 0) || !(rh > 0)) return;
+
+    if (glow) {
+      glowPrims.push({ kind: "gradient", x, y, w: rw, h: rh, from: from.slice(0, 3), to: to.slice(0, 3) });
+      return;
+    }
+
+    const r = snapRect(x, y, rw, rh);
+    const c1 = u32(from, 1);
+    const c2 = u32(to, 1);
+    D.AddRectFilledMultiColor(new ImVec2(r[0], r[1]), new ImVec2(r[0] + r[2], r[1] + r[3]), c1, c2, c2, c1);
+  };
+  const bloom = (layer, color) => {
+    if (typeof layer !== "function") return;
+    const prev = glow;
+    glow = true;
+    try {
+      layer();
+    } finally {
+      glow = prev;
+    }
+  };
+  api.draw({ width: w, height: h, fill, gradient, bloom });
+  espGlowPending = glowPrims.length ? glowPrims : null;
+}
+
 function draw() {
   D = ImGui.GetBackgroundDrawList();
 
-  
+  if (GAME_HOST && typeof window.__riseCollectNameTags === "function") {
+    try {
+      window.__riseCollectNameTags();
+    } catch {
+
+    }
+  }
+
+  try {
+    drawEsp2D();
+  } catch (error) {
+    if (!drawEsp2D.reported) {
+      drawEsp2D.reported = true;
+      console.error("[Rise] esp2d", error);
+    }
+  }
+
   try {
     hud.draw();
   } catch (error) {
@@ -1510,6 +2106,14 @@ function syncHostState() {
 }
 
 function frame(now) {
+  if (GAME_HOST) {
+    try {
+      if (gl.isContextLost && gl.isContextLost()) return;
+    } catch {
+      return;
+    }
+    resize();
+  }
   const dt = Math.min(250, Math.max(0.5, now - last));
   last = now;
   dtF = dt;
@@ -1584,17 +2188,56 @@ function frame(now) {
   
   
   
-  try {
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-  } catch {
+  if (!GAME_HOST) {
+    try {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    } catch {
 
+    }
   }
 
   draw();
+  if (GAME_HOST) {
+    try {
+      renderImGuiGlow();
+    } catch (error) {
+      if (!renderImGuiGlow.reported) {
+        renderImGuiGlow.reported = true;
+        console.error("[Rise] glow", error);
+      }
+    }
+    try {
+      renderImGuiBlur();
+    } catch (error) {
+      if (!renderImGuiBlur.reported) {
+        renderImGuiBlur.reported = true;
+        console.error("[Rise] blur", error);
+      }
+    }
+  }
   ImGuiImplWeb.EndRender();
   flushReleasedTextures();
-  requestAnimationFrame(frame);
+
+  if (GAME_HOST) {
+    try {
+      const renderer = window.game && window.game.renderer;
+      if (renderer) {
+        renderer.ufEpoch = (renderer.ufEpoch || 0) + 1;
+        renderer.texEp = -1;
+        renderer.tex1 = null;
+        renderer.u1 = false;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindVertexArray(null);
+    } catch {
+
+    }
+  } else {
+    requestAnimationFrame(frame);
+  }
 }
 
 function toGui(clientX, clientY) {
@@ -1612,7 +2255,7 @@ function rowAt(gy) {
   return null;
 }
 
-canvas.addEventListener("mousemove", (e) => {
+function hostMouseMove(e) {
   const p = toGui(e.clientX, e.clientY);
   st.gx = p.x;
   st.gy = p.y;
@@ -1625,9 +2268,9 @@ canvas.addEventListener("mousemove", (e) => {
   const inRows = p.x >= 108 && p.x <= 391;
   const hit = (k === "search" || k === "cat") && inRows ? rowAt(p.y) : null;
   for (const r of rows) r.hoverTo = hit && hit.r === r ? 20 : 0;
-});
+}
 
-canvas.addEventListener("mousedown", (e) => {
+function hostMouseDown(e) {
   st.mouseDown = true;
   if (!st.open) return;
   const p = toGui(e.clientX, e.clientY);
@@ -1682,7 +2325,9 @@ canvas.addEventListener("mousedown", (e) => {
 
       if (hit) {
         try {
-          if (window.__riseCommands && typeof window.__riseCommands.loadConfig === "function") {
+          if (GAME_HOST) {
+            window.parent.postMessage({ channel: "rise-imgui", type: "exec", line: ".config load " + hit.name }, HOST_PARENT_ORIGIN);
+          } else if (window.__riseCommands && typeof window.__riseCommands.loadConfig === "function") {
             window.__riseCommands.loadConfig(hit.name);
           }
         } catch {
@@ -1739,15 +2384,19 @@ canvas.addEventListener("mousedown", (e) => {
     }
   }
   st.edit = null;
-});
+}
 
-canvas.addEventListener("mouseup", () => {
+function hostMouseUp() {
   st.mouseDown = false;
   st.drag = null;
   for (const r of rows) for (const o of r.vals) o.drag = null;
-});
-canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-canvas.addEventListener("wheel", (e) => {
+}
+
+function hostContextMenu(e) {
+  e.preventDefault();
+}
+
+function hostWheel(e) {
   st.wheelDelta = (st.wheelDelta || 0) + (e.deltaY < 0 ? 1 : -1);
   if (!st.open) return;
   const nwx = performance.now();
@@ -1766,7 +2415,7 @@ canvas.addEventListener("wheel", (e) => {
   }
   if (kind() === "search" || kind() === "cat") st.scrollT = Math.max(-(st.maxScroll + 30), Math.min(30, st.scrollT + d * 60));
   else st.tScrollT = Math.max(-(st.tMax + 30), Math.min(30, st.tScrollT + d * 60));
-}, { passive: true });
+}
 
 function commitField() {
   const tgt = st.edit;
@@ -1793,9 +2442,28 @@ function commitField() {
   }
 }
 
-window.addEventListener("keydown", (e) => {
-  if (e.code === "ShiftRight") { return; }
+function closeHostUi() {
+  if (window.__riseBridge) window.__riseBridge.setOpen(false);
+  if (GAME_HOST) {
+    try {
+      window.parent.postMessage({ channel: "rise-imgui", type: "request-open", value: false }, HOST_PARENT_ORIGIN);
+    } catch {
+
+    }
+  }
+}
+
+function hostKeyDown(e) {
+  if (e.code === "ShiftRight") {
+    if (GAME_HOST && st.open) closeHostUi();
+    return;
+  }
   if (!st.open) return;
+  if (e.key === "Escape" && !st.edit) {
+    closeHostUi();
+    e.preventDefault();
+    return;
+  }
   const print = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
   const tgt = st.edit;
   if (tgt) {
@@ -1841,7 +2509,26 @@ window.addEventListener("keydown", (e) => {
     st.scrollT = 0;
     e.preventDefault();
   }
-});
+}
+
+if (GAME_HOST) {
+  window.__riseUiInput = {
+    mouseMove: hostMouseMove,
+    mouseDown: hostMouseDown,
+    mouseUp: hostMouseUp,
+    wheel: hostWheel,
+    contextMenu: hostContextMenu,
+    keyDown: hostKeyDown
+  };
+  window.__riseUiCaptureActive = () => Boolean(st.open);
+} else {
+  canvas.addEventListener("mousemove", hostMouseMove);
+  canvas.addEventListener("mousedown", hostMouseDown);
+  canvas.addEventListener("mouseup", hostMouseUp);
+  canvas.addEventListener("contextmenu", hostContextMenu);
+  canvas.addEventListener("wheel", hostWheel, { passive: true });
+  window.addEventListener("keydown", hostKeyDown);
+}
 
 const HTEX = new Map();
 function headTex(url) {
@@ -1922,7 +2609,25 @@ function heartTex() {
 }
 let hudS = 0, hudPX = 0, hudPY = 0;
 const hud = createInterface({
-  hudData: () => window.__RISE_HUD__ || null,
+  hudData: () => {
+      if (!GAME_HOST) {
+        return window.__RISE_HUD__ || null;
+      }
+
+      const liveLevel = window.__RISE_HOST_LEVEL__ || null;
+      const liveBps = liveLevel ? Number(liveLevel.bps) : 0;
+
+      return {
+        fps: liveLevel ? Math.max(0, Math.round(Number(liveLevel.fps) || 0)) : 0,
+        ping: liveLevel ? Math.max(0, Math.round(Number(liveLevel.ping) || 0)) : 0,
+        bps: (Number.isFinite(liveBps) ? liveBps : 0).toFixed(2),
+        keys: window.__RISE_HOST_INPUT__ || {},
+        targetInfo: window.__RISE_HOST_TARGET_INFO__ || null,
+        targetScreen: window.__RISE_HOST_TARGET_SCREEN__ || null,
+        chat: window.__RISE_HOST_CHAT__ || null,
+        nametags: window.__RISE_HOST_NAMETAGS__ || null
+      };
+    },
   hudLayout: () => readHudLayout(),
   hudRects: HUD_RECTS,
   st, MODS, getRow, fonts: FT,
@@ -1936,8 +2641,31 @@ const hud = createInterface({
   listHalo: (rects, sig) => listHalo(rects, sig),
   frost: (x, y, w, h, r, c) => collectFrost(x, y, w, h, r, c),
   wheel: () => { const v = st.wheelDelta || 0; st.wheelDelta = 0; return v; },
-  xyz: () => XYZ,
-  seed: () => SEED,
+  xyz: () => {
+    if (GAME_HOST) {
+      const live = window.__RISE_HOST_LEVEL__;
+
+      if (!live) {
+        return null;
+      }
+
+      const x = Number(live.x);
+      const y = Number(live.y);
+      const z = Number(live.z);
+
+      return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
+    }
+
+    return XYZ;
+  },
+  seed: () => {
+    if (GAME_HOST) {
+      const live = window.__RISE_HOST_LEVEL__;
+      return live && live.raid && live.seed != null && live.seed !== '' ? String(live.seed) : null;
+    }
+
+    return SEED;
+  },
   inGame: () => inGameScreen(),
   blurBg: () => BLANK,
   rs: (x, y, w, h, c, r, th) => RS(x, y, w, h, c, r, th),
@@ -1965,7 +2693,12 @@ const hud = createInterface({
 resize();
 rows = listRows();
 themeSnap();
-requestAnimationFrame(frame);
+if (GAME_HOST) {
+  window.__riseImguiFrame = frame;
+  window.__riseImguiReady = true;
+} else {
+  requestAnimationFrame(frame);
+}
 window.__rise = { st, get rows() { return rows; }, setCat, toggle, refresh: () => (rows = listRows()), MODS, GLOBAL, getRow, vlay, rowAt, tw, toScr: (x, y) => [PX + x * S, PY + y * S] };
 
 function snapshot() {
@@ -1985,6 +2718,47 @@ function applyStates(states) {
   for (const m of MODS) {
     if (!Object.prototype.hasOwnProperty.call(states, m.n)) continue;
     m._on = Boolean(states[m.n]);
+  }
+}
+
+function applyHostMessage(data) {
+  if (!data || typeof data !== "object") return;
+  if (data.type === "open") {
+    window.__riseBridge.setOpen(data.value);
+    return;
+  }
+  if (data.type === "theme") {
+    window.__riseBridge.setTheme(data.index);
+    return;
+  }
+  if (data.type === "sync") {
+    window.__riseBridge.sync(data.states, data.values, data.open, data.theme);
+    return;
+  }
+  if (data.type === "rows") {
+    window.__riseBridge.refreshRows();
+    return;
+  }
+  if (data.type === "configs") {
+    globalThis.__RISE_CONFIGS__ = data.configs && typeof data.configs === "object" ? data.configs : {};
+    try {
+      CONFIG_UI.at = 0;
+    } catch {
+
+    }
+    return;
+  }
+  if (data.type === "hudLayout") {
+    globalThis.__RISE_HUD_LAYOUT__ = data.layout && typeof data.layout === "object" ? data.layout : {};
+    hudLayoutAt = 0;
+    return;
+  }
+  if (data.type === "palette-state") {
+    paletteRemote = data.state && typeof data.state === "object" ? data.state : null;
+    return;
+  }
+  if (data.type === "hudRects") {
+    return;
   }
 }
 
@@ -2027,6 +2801,14 @@ window.__riseBridge = {
     value = Boolean(value);
     if (st.open === value) return;
     st.open = value;
+    try {
+      if (GAME_HOST) {
+        if (value) document.documentElement.setAttribute("data-rise-imgui-open", "1");
+        else document.documentElement.removeAttribute("data-rise-imgui-open");
+      }
+    } catch {
+
+    }
     st.openA.ms = value ? 300 : 100;
     st.openA.ease = value ? EXPO : LINEAR;
 
@@ -2046,14 +2828,15 @@ window.__riseBridge = {
     rows = listRows();
   },
   setTheme(index) {
-    if (Number.isInteger(index) && index >= 0 && index < THEMES.length) {
+    if (Number.isInteger(index) && index >= 0 && index < THEMES.length && index !== ti) {
       ti = index;
       themeSnap();
     }
   },
-  sync(states, values, open) {
+  sync(states, values, open, theme) {
     
     if (typeof open === "boolean") window.__riseBridge.setOpen(open);
+    if (Number.isInteger(theme)) window.__riseBridge.setTheme(theme);
     applyStates(states);
     applyValues(values);
   },
@@ -2073,7 +2856,7 @@ window.__riseBridge = {
     applyGameScreen(value);
   },
   setGameRect(x, y, w, h) {
-    applyGameRect(x, y, w, h);
+    if (!GAME_HOST) applyGameRect(x, y, w, h);
   },
   refreshRows() {
     rows = listRows();
@@ -2087,13 +2870,15 @@ window.__riseBridge = {
 };
 
 window.addEventListener("message", (event) => {
+  if (GAME_HOST) return;
   const data = event.data;
   if (!data || typeof data !== "object") return;
   if (data.type === "rise-open") window.__riseBridge.setOpen(data.value);
   if (data.type === "rise-theme") window.__riseBridge.setTheme(data.index);
-  if (data.type === "rise-sync") window.__riseBridge.sync(data.states, data.values, data.open);
+  if (data.type === "rise-sync") window.__riseBridge.sync(data.states, data.values, data.open, data.theme);
   if (data.type === "rise-rows") window.__riseBridge.refreshRows();
 });
+window.__riseHostMessage = applyHostMessage;
 
 let lastPublished = "";
 setInterval(() => {
@@ -2109,11 +2894,30 @@ setInterval(() => {
   const key = JSON.stringify(payload);
   if (key === lastPublished) return;
   lastPublished = key;
-  try {
-    window.postMessage(payload, "*");
-  } catch {
+  if (GAME_HOST) {
+    try {
+      window.parent.postMessage({ channel: "rise-imgui", type: "state", state: payload, hudRects: HUD_RECTS }, HOST_PARENT_ORIGIN);
+    } catch {
 
+    }
+  } else {
+    try {
+      window.postMessage(payload, "*");
+    } catch {
+
+    }
   }
 }, 120);
 
+if (GAME_HOST) {
+  setInterval(() => {
+    try {
+      window.parent.postMessage({ channel: "rise-imgui", type: "hudRects", rects: HUD_RECTS }, HOST_PARENT_ORIGIN);
+    } catch {
 
+    }
+  }, 300);
+}
+
+
+}

@@ -845,8 +845,20 @@
     return null;
   }
 
+  function inGameHotkeysAllowed() {
+    try {
+      return document.documentElement?.getAttribute('data-rise-ingame') === '1';
+    } catch {
+      return false;
+    }
+  }
+
   function triggerBound(code) {
     if (!code || code === 'Escape') {
+      return;
+    }
+
+    if (!inGameHotkeysAllowed()) {
       return;
     }
 
@@ -1463,6 +1475,8 @@
   }
 
   const PALETTE_SCALE = 2;
+  const paletteView = { w: 0, h: 0 };
+  let palettePushTimer = 0;
   const SUGGESTED_META = 'Suggested';
   const REASONS = {
     'ui.command.palette.suggested.reason.recentConfig': 'Recently loaded config',
@@ -2970,8 +2984,8 @@
 
   function geom() {
     const PK = PALETTE_SCALE;
-    const W = Math.max(1, (window.innerWidth || 1) / PK);
-    const Hh = Math.max(1, (window.innerHeight || 1) / PK);
+    const W = Math.max(1, (paletteView.w || window.innerWidth || 1) / PK);
+    const Hh = Math.max(1, (paletteView.h || window.innerHeight || 1) / PK);
     const now = performance.now();
     const anim = Math.min(1, Math.max(0, (now - P.openedAt) / 1));
     const rows = rowsModel();
@@ -3892,6 +3906,35 @@
     P.scrollTarget = Math.max(-g.maxScroll - 30, Math.min(30, P.scrollTarget + stepUp));
   }
 
+  function sendPaletteSnapshot() {
+    let state = null;
+
+    if (P.open) {
+      try {
+        state = paletteState();
+      } catch {
+        state = null;
+      }
+    }
+
+    sendToGame({ channel: 'rise-command', type: 'palette-state', state });
+  }
+
+  function startPalettePush() {
+    if (palettePushTimer) return;
+
+    palettePushTimer = setInterval(() => {
+      if (P.open) sendPaletteSnapshot();
+    }, 16);
+  }
+
+  function stopPalettePush() {
+    if (!palettePushTimer) return;
+
+    clearInterval(palettePushTimer);
+    palettePushTimer = 0;
+  }
+
   function openPalette(prev) {
     P.open = true;
     P.prev = prev || 'game';
@@ -3925,6 +3968,8 @@
 
     recompute();
     sendToGame({ channel: 'rise-palette', type: 'state', open: true });
+    startPalettePush();
+    sendPaletteSnapshot();
     document.dispatchEvent(new CustomEvent('rise:palette', { detail: { open: true } }));
   }
 
@@ -3935,7 +3980,9 @@
 
     P.open = false;
     P.focused = false;
+    stopPalettePush();
     sendToGame({ channel: 'rise-palette', type: 'state', open: false });
+    sendPaletteSnapshot();
 
     if (P.prev === 'chat') {
       sendToGame({ channel: 'rise-command', type: 'restore-chat' });
@@ -4022,7 +4069,7 @@
 
     const code = keyFromEvent(event);
     const clickGui = typeof getMod === 'function' ? getMod('ClickGui') : null;
-    const toggles = Boolean(clickGui && !S.binding && !S.bindBool && keyMatches(clickGui.key, code));
+    const toggles = Boolean(clickGui && !S.binding && !S.bindBool && inGameHotkeysAllowed() && keyMatches(clickGui.key, code));
 
     if (!toggles && (S.open || S.hudEditor || S.binding || S.bindBool)) {
       return;
@@ -4085,6 +4132,38 @@
     }
 
     if (data.channel === 'rise-command') {
+      if (data.type === 'view') {
+        const vw = Math.round(Number(data.w) || 0);
+        const vh = Math.round(Number(data.h) || 0);
+
+        if (vw > 0 && vh > 0) {
+          paletteView.w = vw;
+          paletteView.h = vh;
+
+          if (P.open) sendPaletteSnapshot();
+        }
+
+        return;
+      }
+
+      if (data.type === 'palette-pointer') {
+        if (!P.open) return;
+
+        const px = Number(data.x) || 0;
+        const py = Number(data.y) || 0;
+        const action = String(data.action || '');
+
+        if (action === 'move') {
+          paletteMouseMove(px, py);
+        } else if (action === 'down') {
+          paletteMouseDown(px, py, Number(data.button) || 0, Boolean(data.shift));
+        } else if (action === 'wheel') {
+          paletteWheel(Number(data.deltaY) < 0 ? 1 : -1);
+        }
+
+        return;
+      }
+
       if (data.type === 'run') {
         const res = dispatch(String(data.line || ''), true);
         sendOutput(res.out);

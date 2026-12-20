@@ -15,15 +15,6 @@
   let cachedFrame = null;
   let lastSentKey = '';
   let lastSentAt = 0;
-  let lastFilledAt = 0;
-
-  function hudData() {
-    if (!window.__RISE_HUD__) {
-      window.__RISE_HUD__ = { fps: 0, bps: 0, nametags: null };
-    }
-
-    return window.__RISE_HUD__;
-  }
 
   function setting(module, name, fallback) {
     const entry = module.settings.find((value) => value.n === name);
@@ -47,33 +38,6 @@
 
     return null;
   }
-
-  window.addEventListener('message', (event) => {
-    if (event.origin !== GAME_ORIGIN) {
-      return;
-    }
-
-    const data = event.data;
-
-    if (!data || typeof data !== 'object' || data.channel !== CHANNEL || data.type !== 'state') {
-      return;
-    }
-
-    const raw = Array.isArray(data.list) ? data.list : [];
-    const now = performance.now();
-
-    if (!raw.length && now - lastFilledAt < 250) {
-      return;
-    }
-
-    if (raw.length) {
-      lastFilledAt = now;
-    }
-
-    hudData().nametags = Array.isArray(data.vp)
-      ? { vp: data.vp, w: data.w, h: data.h, actors: raw, t: now }
-      : { vp: null, w: data.w, h: data.h, actors: raw, t: now };
-  });
 
   function draw() {
     const module = getMod('Name Tags');

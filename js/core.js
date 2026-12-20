@@ -108,21 +108,20 @@ if(document.fonts){
   setTimeout(clearMeasure,600);
   setTimeout(clearMeasure,1500);
 }
-function setFont(px,bold,icons){
-  ctx.font = icons? `400 ${px}px "Tenacity Icons", monospace`
-                  : `${bold?'700':'400'} ${px}px "${uiFont()}", system-ui, sans-serif`;
+function setFont(px,bold){
+  ctx.font = `${bold?'700':'400'} ${px}px "${uiFont()}", system-ui, sans-serif`;
   ctx.textBaseline='top';
 }
-function tw(str,px,bold,icons){
-  const k=(icons?'i':(bold?'b':'r'))+px+'|'+(icons?'':uiFont())+'|'+str;
+function tw(str,px,bold){
+  const k=(bold?'b':'r')+px+'|'+uiFont()+'|'+str;
   let v=measureCache.get(k);
-  if(v===undefined){setFont(px,bold,icons);v=ctx.measureText(str).width;measureCache.set(k,v);}
+  if(v===undefined){setFont(px,bold);v=ctx.measureText(str).width;measureCache.set(k,v);}
   return v;
 }
 const TH=18;
-function text(x,y,str,color,alpha,shadow,bold,px,icons){
+function text(x,y,str,color,alpha,shadow,bold,px){
   if(alpha<=0.002||!str) return;
-  setFont(px,bold,icons);
+  setFont(px,bold);
   if(shadow){
     ctx.fillStyle=rgb([color[0]*0.25,color[1]*0.25,color[2]*0.25],alpha*1);
     ctx.fillText(str,x+1,y+1);

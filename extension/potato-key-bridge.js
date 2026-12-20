@@ -8,6 +8,25 @@
     return;
   }
 
+  try {
+    const root = document.documentElement;
+    const base = chrome.runtime.getURL('');
+
+    if (root) {
+      root.setAttribute('data-rise-extension-base', base);
+    } else {
+      document.addEventListener('DOMContentLoaded', () => {
+        try {
+          document.documentElement.setAttribute('data-rise-extension-base', base);
+        } catch {
+
+        }
+      }, { once: true });
+    }
+  } catch {
+
+  }
+
   const seen = new WeakSet();
   let paletteOpen = false;
 
@@ -16,7 +35,21 @@
       const active = document.activeElement;
 
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
-        return true;
+        const ui = window.game?.ui;
+        const screen = ui?.screen;
+        const hiddenGameInput = Boolean(ui && active === ui.input && !screen);
+        let visible = true;
+
+        try {
+          const style = getComputedStyle(active);
+          visible = Boolean(style && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0');
+        } catch {
+
+        }
+
+        if (!hiddenGameInput && visible) {
+          return true;
+        }
       }
 
       const screen = window.game?.ui?.screen;
@@ -29,6 +62,14 @@
     }
 
     return false;
+  }
+
+  function canUseHotkeys() {
+    try {
+      return document.documentElement?.getAttribute('data-rise-hotkeys') === '1';
+    } catch {
+      return false;
+    }
   }
 
   function post(message) {
@@ -61,10 +102,18 @@
 
     seen.add(event);
 
+    if (document.documentElement && document.documentElement.getAttribute('data-rise-imgui-open') === '1') {
+      return;
+    }
+
     if (paletteOpen) {
       forwardPalette(event);
       event.preventDefault();
       event.stopImmediatePropagation();
+      return;
+    }
+
+    if (!canUseHotkeys()) {
       return;
     }
 
@@ -122,7 +171,11 @@
 
     seen.add(event);
 
-    if (paletteOpen || typing()) {
+    if (document.documentElement && document.documentElement.getAttribute('data-rise-imgui-open') === '1') {
+      return;
+    }
+
+    if (paletteOpen || typing() || !canUseHotkeys()) {
       return;
     }
 

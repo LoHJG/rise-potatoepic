@@ -14,6 +14,9 @@
   let applying = false;
   let lastTheme = -1;
   let syncTimer = 0;
+  let remoteHudRects = {};
+  let lastHostConfigs = '';
+  let lastHostLayout = '';
 
   const NAME_MAP = new Map();
   const LEGACY_NAMES = {
@@ -301,9 +304,51 @@
     window.postMessage(message, '*');
   }
 
+  function postToGameUi(message) {
+    const hit = gameFrame();
+
+    if (!hit || !hit.frame.contentWindow) return false;
+
+    try {
+      hit.frame.contentWindow.postMessage({ channel: 'rise-imgui', ...message }, 'https://www.bilibilitoy.com');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function readLocalObject(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      const value = raw ? JSON.parse(raw) : {};
+      return value && typeof value === 'object' ? value : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function pushHostSettings(force) {
+    if (!ready) return;
+
+    const configs = readLocalObject('rise.configs');
+    const layout = readLocalObject('rise.hud.layout');
+    const configKey = JSON.stringify(configs);
+    const layoutKey = JSON.stringify(layout);
+
+    if (force || configKey !== lastHostConfigs) {
+      lastHostConfigs = configKey;
+      postToGameUi({ type: 'configs', configs });
+    }
+
+    if (force || layoutKey !== lastHostLayout) {
+      lastHostLayout = layoutKey;
+      postToGameUi({ type: 'hudLayout', layout });
+    }
+  }
+
   function sendOpen(value) {
     if (!ready) return;
-    post({ type: 'rise-open', value: Boolean(value) });
+    postToGameUi({ type: 'open', value: Boolean(value) });
   }
 
   function sendSync() {
@@ -329,7 +374,14 @@
       values[name] = bag;
     }
 
-    post({ type: 'rise-sync', states, values, open: Boolean(S.open) });
+    postToGameUi({
+      type: 'sync',
+      states,
+      values,
+      open: Boolean(S.open),
+      theme: themePayload()
+    });
+    pushHostSettings();
   }
 
   function applySetting(mod, entry) {
@@ -491,6 +543,27 @@
     if (canvas) canvas.style.pointerEvents = active ? 'auto' : 'none';
   }
 
+  function sendBootstrap() {
+    if (!started) return false;
+
+    return postToGameUi({
+      type: 'bootstrap',
+      base: window.__RISE_BASE__ || '',
+      theme: themePayload(),
+      modules: modulesData(),
+      configs: readLocalObject('rise.configs'),
+      hudLayout: readLocalObject('rise.hud.layout')
+    });
+  }
+
+  function refreshHostUi() {
+    try {
+      document.dispatchEvent(new CustomEvent('rise:ui:refresh'));
+    } catch {
+
+    }
+  }
+
   function start() {
     if (started) return;
 
@@ -501,29 +574,23 @@
     const base = audio.replace(/assets\/audio\/?$/, 'rise/');
 
     ensureTheme();
-    makeCanvas();
     loadState();
 
     window.__RISE_BASE__ = base;
     window.__RISE_MODULES__ = modulesData();
     window.__RISE_THEME__ = themePayload();
     started = true;
+    ready = true;
 
-    import(base + 'src/app.js').then(() => {
-      ready = true;
-      sendOpen(Boolean(S.open));
-      sendSync();
-      pushGameRect();
+    sendSync();
 
-      if (!syncTimer) {
-        syncTimer = setInterval(() => {
-          sendSync();
-          pushGameRect();
-        }, 400);
-      }
-    }).catch((error) => {
-      console.error('[Rise]', error);
-    });
+    if (!syncTimer) {
+      syncTimer = setInterval(() => {
+        sendSync();
+        pushHostSettings();
+      }, 400);
+    }
+
   }
 
   
@@ -687,37 +754,6 @@
 
     if (!data || typeof data !== 'object' || data.channel !== 'rise-levelinfo' || data.type !== 'state') return;
 
-    const bridge = window.__riseBridge;
-
-    if (!ready || !bridge) return;
-
-    if (typeof bridge.setXyz === 'function') {
-      bridge.setXyz(data.x, data.y, data.z);
-    }
-
-    if (typeof bridge.setSeed === 'function') {
-      bridge.setSeed(data.seed, data.raid);
-    }
-
-    if (typeof bridge.setGameScreen === 'function') {
-      bridge.setGameScreen(Boolean(data.inGame));
-    }
-
-    if (window.__RISE_HUD__) {
-      const ping = Math.max(0, Math.round(Number(data.ping) || 0));
-
-      if (window.__RISE_HUD__.ping !== ping) {
-        window.__RISE_HUD__.ping = ping;
-      }
-
-      const fps = Math.max(0, Math.round(Number(data.fps) || 0));
-
-      if (window.__RISE_HUD__.fps !== fps) {
-        window.__RISE_HUD__.fps = fps;
-      }
-    }
-
-    
     const root = document.documentElement;
 
     if (root) {
@@ -729,142 +765,123 @@
     }
   });
 
-  
-  
-  
-  
-  let frostLayer = null;
-  let frostSvg = null;
-  let frostGroups = new Map();
-  let frostGroupSeq = 0;
-  let frostSig = '';
-
-  function ensureFrostLayer() {
-    if (frostLayer && frostLayer.isConnected) return frostLayer;
-
-    frostLayer = document.createElement('div');
-    frostLayer.id = 'rise-frost-layer';
-    frostLayer.style.position = 'fixed';
-    frostLayer.style.left = '0';
-    frostLayer.style.top = '0';
-    frostLayer.style.width = '0';
-    frostLayer.style.height = '0';
-    frostLayer.style.pointerEvents = 'none';
-    frostLayer.style.zIndex = '2147483646';
-    frostLayer.style.overflow = 'visible';
-    frostSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    frostSvg.setAttribute('width', '0');
-    frostSvg.setAttribute('height', '0');
-    frostSvg.style.position = 'absolute';
-    frostSvg.style.left = '0';
-    frostSvg.style.top = '0';
-    frostSvg.style.width = '0';
-    frostSvg.style.height = '0';
-    frostSvg.style.overflow = 'visible';
-    frostSvg.style.pointerEvents = 'none';
-    frostLayer.appendChild(frostSvg);
-    frostGroups = new Map();
-    document.documentElement.appendChild(frostLayer);
-    return frostLayer;
+  function isGameUiSource(source) {
+    const hit = gameFrame();
+    return Boolean(hit && hit.frame.contentWindow === source);
   }
 
-  function frostRoundRectPath(x, y, w, h, r) {
-    const rad = Math.max(0, Math.min(Number(r) || 0, Math.min(w, h) / 2));
-
-    if (rad <= 0) {
-      return `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
+  function handleGameUiMessage(event) {
+    if (event.origin !== 'https://www.bilibilitoy.com' || !isGameUiSource(event.source)) {
+      return;
     }
 
-    const x1 = x + w;
-    const y1 = y + h;
-    return `M${x + rad} ${y}H${x1 - rad}A${rad} ${rad} 0 0 1 ${x1} ${y + rad}V${y1 - rad}A${rad} ${rad} 0 0 1 ${x1 - rad} ${y1}H${x + rad}A${rad} ${rad} 0 0 1 ${x} ${y1 - rad}V${y + rad}A${rad} ${rad} 0 0 1 ${x + rad} ${y}Z`;
-  }
+    const data = event.data;
 
-  function updateFrost(rects, radius) {
-    if (!canvas) return;
-
-    const list = Array.isArray(rects) ? rects : [];
-    const blur = Math.max(0, Math.round(Number(radius) || 0));
-    const sig = blur + '#' + list
-      .map((r) => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), Math.round(Number(r.r) || 0), Math.round(Number(r.b) || 0)].join(','))
-      .join(';');
-
-    if (sig === frostSig) return;
-    frostSig = sig;
-
-    const layer = ensureFrostLayer();
-    const groups = new Map();
-
-    for (const rect of list) {
-      if (!rect) continue;
-      const rw = Number(rect.w) || 0;
-      const rh = Number(rect.h) || 0;
-
-      if (!(rw > 0.5) || !(rh > 0.5)) continue;
-
-      const rb = Math.max(0, Math.round(Number(rect.b) || blur));
-      let bucket = groups.get(rb);
-
-      if (!bucket) {
-        bucket = [];
-        groups.set(rb, bucket);
-      }
-
-      bucket.push(rect);
+    if (!data || typeof data !== 'object' || data.channel !== 'rise-imgui') {
+      return;
     }
 
-    for (const [key, group] of frostGroups.entries()) {
-      if (!groups.has(key)) {
-        group.div.style.display = 'none';
-      }
+    if (data.type === 'hello') {
+      if (!started) start();
+      if (started) sendBootstrap();
+      return;
     }
 
-    for (const [rb, grects] of groups.entries()) {
-      let group = frostGroups.get(rb);
+    if (data.type === 'ready') {
+      sendSync();
+      sendOpen(Boolean(S.open));
+      pushHostSettings(true);
+      return;
+    }
 
-      if (!group) {
-        const div = document.createElement('div');
-        div.style.position = 'fixed';
-        div.style.left = '0';
-        div.style.top = '0';
-        div.style.width = '100vw';
-        div.style.height = '100vh';
-        div.style.background = 'transparent';
-        div.style.pointerEvents = 'none';
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('clip-rule', 'nonzero');
-        const clip = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
-        const cid = 'rise-frost-clip-' + (frostGroupSeq += 1);
-        clip.setAttribute('id', cid);
-        clip.setAttribute('clipPathUnits', 'userSpaceOnUse');
-        clip.appendChild(path);
-        frostSvg.appendChild(clip);
-        div.style.clipPath = 'url(#' + cid + ')';
-        div.style.webkitClipPath = 'url(#' + cid + ')';
-        layer.appendChild(div);
-        group = { div, path, clip };
-        frostGroups.set(rb, group);
+    if (data.type === 'state') {
+      if (data.state) applyState(data.state);
+      if (data.hudRects && typeof data.hudRects === 'object') remoteHudRects = data.hudRects;
+      return;
+    }
+
+    if (data.type === 'hudRects') {
+      if (data.rects && typeof data.rects === 'object') remoteHudRects = data.rects;
+      return;
+    }
+
+    if (data.type === 'setValue') {
+      try {
+        window.__riseSetValue(String(data.name || ''), String(data.field === undefined ? '' : data.field), data.value);
+      } catch {
+
       }
+      return;
+    }
 
-      const filterCss = rb > 0 ? 'blur(' + rb + 'px)' : 'none';
-      group.div.style.display = 'block';
-      group.div.style.backdropFilter = filterCss;
-      group.div.style.webkitBackdropFilter = filterCss;
-      let d = '';
+    if (data.type === 'request-open') {
+      const next = Boolean(data.value);
 
-      for (const rect of grects) {
-        const x = Math.round((Number(rect.x) || 0) * 100) / 100;
-        const y = Math.round((Number(rect.y) || 0) * 100) / 100;
-        const w = Math.round((Number(rect.w) || 0) * 100) / 100;
-        const h = Math.round((Number(rect.h) || 0) * 100) / 100;
-        const r = Math.round((Number(rect.r) || 0) * 100) / 100;
-        d += frostRoundRectPath(x, y, w, h, r) + ' ';
+      if (S.open !== next) {
+        S.open = next;
+
+        if (!next) {
+          S.down = [false, false, false];
+          S.dragSetting = null;
+          S.picker = null;
+        }
+
+        refreshHostUi();
+        sendOpen(next);
+        sendSync();
       }
+      return;
+    }
 
-      group.path.setAttribute('d', d);
+    if (data.type === 'exec') {
+      try {
+        window.__riseCommands?.run?.(String(data.line || ''), false);
+      } catch {
+
+      }
+      return;
+    }
+
+    if (data.type === 'error') {
+      console.error('[Rise ImGui]', data.message);
     }
   }
-  window.__riseFrostLayer = updateFrost;
+
+  window.addEventListener('message', handleGameUiMessage);
+
+  window.__riseBridge = window.__riseBridge || {
+    setOpen(value) {
+      S.open = Boolean(value);
+      refreshHostUi();
+    },
+    setTheme(index) {
+      if (Number.isInteger(index)) S.riseTheme = index;
+    },
+    sync() {
+
+    },
+    setXyz() {
+
+    },
+    setSeed() {
+
+    },
+    setGameScreen() {
+
+    },
+    setGameRect() {
+
+    },
+    refreshRows() {
+
+    },
+    getState() {
+      return {};
+    },
+    getHudRects() {
+      return remoteHudRects;
+    }
+  };
 
   window.drawRise = drawRise;
   window.hideRiseFrame = hide;

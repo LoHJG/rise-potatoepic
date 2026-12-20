@@ -18,14 +18,6 @@
   let lastSentKey = '';
   let lastSentAt = 0;
 
-  function hudData() {
-    if (!window.__RISE_HUD__) {
-      window.__RISE_HUD__ = { fps: 0, bps: 0, nametags: [], chat: null };
-    }
-
-    return window.__RISE_HUD__;
-  }
-
   function setting(module, name, fallback) {
     const entry = module.settings.find((value) => value.n === name);
 
@@ -88,42 +80,6 @@
     lastSentKey = key;
     lastSentAt = now;
   }
-
-  window.addEventListener('message', (event) => {
-    if (event.origin !== GAME_ORIGIN) {
-      return;
-    }
-
-    const data = event.data;
-
-    if (!data || typeof data !== 'object' || data.channel !== CHANNEL) {
-      return;
-    }
-
-    if (data.type === 'wheel') {
-      const st = window.__rise && window.__rise.st;
-
-      if (st) {
-        st.wheelDelta = (st.wheelDelta || 0) + (Number(data.delta) || 0);
-      }
-
-      return;
-    }
-
-    if (data.type !== 'state') {
-      return;
-    }
-
-    hudData().chat = {
-      lines: Array.isArray(data.lines) ? data.lines : [],
-      open: Boolean(data.open),
-      openedFor: Number(data.openedFor) || 0,
-      prefix: typeof data.prefix === 'string' ? data.prefix : '',
-      input: String(data.input || ''),
-      focused: Boolean(data.focused),
-      t: performance.now()
-    };
-  });
 
   register({
     game: 'potatoepic',
@@ -369,20 +325,15 @@
     function post() {
       const data = snapshot();
 
-      try {
-        window.parent.postMessage({
-          channel: CHANNEL,
-          type: 'state',
-          lines: data.lines,
-          open: data.open,
-          openedFor: data.openedFor,
-          prefix: 'Rise » ',
-          input: data.input.slice(0, 200),
-          focused: data.focused
-        }, '*');
-      } catch {
-
-      }
+      window.__RISE_HOST_CHAT__ = {
+        lines: data.lines,
+        open: data.open,
+        openedFor: data.openedFor,
+        prefix: 'Rise » ',
+        input: data.input.slice(0, 200),
+        focused: data.focused,
+        t: performance.now()
+      };
     }
 
     function loop() {
@@ -417,20 +368,7 @@
           timer = 0;
         }
 
-        try {
-          window.parent.postMessage({
-            channel: CHANNEL,
-            type: 'state',
-            lines: [],
-            open: false,
-            openedFor: 0,
-            prefix: 'Rise » ',
-            input: '',
-            focused: false
-          }, '*');
-        } catch {
-
-        }
+        window.__RISE_HOST_CHAT__ = null;
       }
     }
 
@@ -454,14 +392,10 @@
         return;
       }
 
-      try {
-        window.parent.postMessage({
-          channel: CHANNEL,
-          type: 'wheel',
-          delta: event.deltaY < 0 ? 1 : -1
-        }, '*');
-      } catch {
+      const st = window.__rise && window.__rise.st;
 
+      if (st) {
+        st.wheelDelta = (st.wheelDelta || 0) + (event.deltaY < 0 ? 1 : -1);
       }
     }
 

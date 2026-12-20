@@ -21,11 +21,8 @@
   });
 
   const FONT_FACES = [
-    ['Product Sans', 400, 'Product-Sans.ttf'],
-    ['Product Sans', 700, 'Product-Sans-Bold.ttf'],
-    ['Mojangles', 400, 'Mojangles.ttf'],
-    ['Mojangles', 700, 'Mojangles-Bold.ttf'],
-    ['Tenacity Icons', 400, 'Tenacity-Icons.ttf']
+    ['Product Sans', 400, 'rise/fonts/psr.ttf'],
+    ['Product Sans', 700, 'rise/fonts/psb.ttf']
   ];
   const KEY_CHANNEL = 'rise-key';
 
@@ -40,7 +37,7 @@
     style.id = 'rise-fonts';
     style.textContent = FONT_FACES.map(([family, weight, file]) => (
       `@font-face{font-family:"${family}";font-weight:${weight};font-display:block;` +
-      `src:url("${chrome.runtime.getURL(`assets/fonts/${file}`)}") format("truetype")}`
+      `src:url("${chrome.runtime.getURL(file)}") format("truetype")}`
     )).join('\n');
 
     host.append(style);

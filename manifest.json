@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Rise",
   "short_name": "Rise",
-  "version": "2.0.3",
+  "version": "3.0.0",
   "description": "Rise utilities for Potato Epic.",
   "minimum_chrome_version": "111",
   "icons": {
@@ -104,6 +104,9 @@
         "https://www.bilibilitoy.com/toy/potatoepic/*"
       ],
       "js": [
+        "extension/potato-imgui.js",
+        "extension/rise-imgui-assets.js",
+        "extension/rise-imgui-bundle.js",
         "extension/native-guard.js",
         "extension/potato-chat-commands.js",
         "extension/potato-resourcepack.js",
@@ -139,7 +142,6 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "assets/fonts/*",
         "assets/audio/*",
         "assets/img/notch.png",
         "rise/*",
@@ -148,6 +150,14 @@
       ],
       "matches": [
         "https://www.bilibili.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "rise/*"
+      ],
+      "matches": [
+        "https://www.bilibilitoy.com/*"
       ]
     }
   ],

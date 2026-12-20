@@ -1,33 +1,6 @@
 (() => {
   'use strict';
 
-  window.addEventListener('message', (event) => {
-    if (event.origin !== 'https://www.bilibilitoy.com') {
-      return;
-    }
-
-    const data = event.data;
-
-    if (!data || data.channel !== 'rise-targethud') {
-      return;
-    }
-
-    if (!window.__RISE_HUD__) {
-      window.__RISE_HUD__ = { fps: 0, bps: 0, nametags: [] };
-    }
-
-    if (data.type === 'screen') {
-      window.__RISE_HUD__.targetScreen = data;
-      return;
-    }
-
-    if (data.type !== 'state') {
-      return;
-    }
-
-    window.__RISE_HUD__.targetInfo = data;
-  });
-
   const MODES = ['BMS', 'Compact', 'Modern', 'Novoline', 'Godly', 'Creida Modern', 'Exhibition', 'Wurst'];
   const HIDE = '!EQ(G("Mode"),"Modern") && !EQ(G("Mode"),"Creida Modern")';
 

@@ -324,11 +324,13 @@
           out.x = Infinity;
           out.y = Infinity;
           out.z = -2;
+          out.w = cw;
           return out;
         }
         out.x = cx / cw;
         out.y = cy / cw;
         out.z = cz / cw;
+        out.w = cw;
         return out;
       }
     };
@@ -1184,6 +1186,9 @@
       
       const inGame = Boolean(game && game.state === 'play') && !isMenuScreen(game.ui?.screen);
       const fps = Math.max(0, Math.round(Number(game?.fps) || 0));
+      const payload = { inGame, x, y, z, fps, bps, averageBps, ping, seed, raid };
+
+      window.__RISE_HOST_LEVEL__ = payload;
 
       window.parent.postMessage({
         channel: 'rise-levelinfo',
@@ -1277,7 +1282,12 @@
 
   function postNameTags(now) {
     try {
-      if (window.parent === window || !nameTagConfig.enabled) {
+      if (window.parent === window) {
+        return;
+      }
+
+      if (!nameTagConfig.enabled) {
+        window.__RISE_HOST_NAMETAGS__ = null;
         return;
       }
 
@@ -1289,7 +1299,7 @@
       const renderer = game?.renderer;
       const vp = renderer && renderer.vp ? Array.from(renderer.vp) : null;
 
-      if (game?.state === 'play' && !isMenuScreen(game.ui?.screen)) {
+      if (game?.state === 'play') {
         const gh = getGH();
         const camera = gh?.debug?.gfx?.camera;
         const player = gh?.debug?.player;
@@ -1332,18 +1342,12 @@
         }
       }
 
-      window.parent.postMessage({
-        channel: 'rise-nametags',
-        type: 'state',
-        vp,
-        list,
-        w: width,
-        h: height
-      }, PARENT_ORIGIN);
+      window.__RISE_HOST_NAMETAGS__ = { vp, w: width, h: height, actors: list, t: now };
     } catch {
 
     }
   }
+  window.__riseCollectNameTags = () => postNameTags(performance.now());
   function postTargetHud(now) {
     if (window.parent === window) return;
 
@@ -1362,11 +1366,14 @@
     if (!fresh) {
       if (now - lastHudHiddenAt < 120) return;
       lastHudHiddenAt = now;
-      window.parent.postMessage({
+      const hidden = {
         channel: 'rise-targethud',
         type: 'state',
         hasTarget: false
-      }, PARENT_ORIGIN);
+      };
+
+      window.__RISE_HOST_TARGET_INFO__ = hidden;
+      window.parent.postMessage(hidden, PARENT_ORIGIN);
       return;
     }
 
@@ -1429,7 +1436,7 @@
 
     }
 
-    window.parent.postMessage({
+    const payload = {
       channel: 'rise-targethud',
       type: 'state',
       hasTarget: true,
@@ -1451,7 +1458,10 @@
       head: sendHead,
       hat: sendHat,
       status: localHealth >= health ? 'Winning' : 'Losing'
-    }, PARENT_ORIGIN);
+    };
+
+    window.__RISE_HOST_TARGET_INFO__ = payload;
+    window.parent.postMessage(payload, PARENT_ORIGIN);
   }
 
   function projectBoxFrame(box, vp, vw, vh) {
@@ -1501,12 +1511,18 @@
       now - targetAt < 500
     );
 
-    if (!fresh) return;
+    if (!fresh) {
+      window.__RISE_HOST_TARGET_SCREEN__ = null;
+      return;
+    }
 
     const vp = game?.renderer?.vp;
     const entity = actor._entity;
 
-    if (!vp || !entity) return;
+    if (!vp || !entity) {
+      window.__RISE_HOST_TARGET_SCREEN__ = null;
+      return;
+    }
 
     let ix = Number(actor.pos?.x) || 0;
     let iy = Number(actor.pos?.y) || 0;
@@ -1532,23 +1548,14 @@
     const screen = projectBoxFrame(box, vp, vw, vh);
     const id = String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? (targetSkin(actor) || 'default'));
 
-    window.parent.postMessage({
-      channel: 'rise-targethud',
-      type: 'screen',
-      at: now,
-      id,
-      screen
-    }, PARENT_ORIGIN);
+    window.__RISE_HOST_TARGET_SCREEN__ = { at: now, id, screen };
   }
 
-  let lastInputAt = 0;
-
   function postInputState(now) {
-    if (window.parent === window || now - lastInputAt < 50) {
+    if (window.parent === window) {
       return;
     }
 
-    lastInputAt = now;
     const keys = game?.keys || {};
     const playing = Boolean(game?.state === 'play') && !isMenuScreen(game?.ui?.screen);
     const w = Boolean(keys.KeyW || keys.w || keys.ArrowUp);
@@ -1557,23 +1564,36 @@
     const d = Boolean(keys.KeyD || keys.d || keys.ArrowRight);
     const space = Boolean(keys.Space || keys[' '] || keys.space);
 
-    window.parent.postMessage({
-      channel: 'rise-input',
-      type: 'state',
+    window.__RISE_HOST_INPUT__ = {
       w: playing && w,
       a: playing && a,
       s: playing && s,
       d: playing && d,
       space: playing && space,
       playing
-    }, PARENT_ORIGIN);
+    };
   }
 
   function runFrame(now) {
     const dt = lastFrameAt ? Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000)) : 1 / 60;
     lastFrameAt = now;
+
+    try {
+      const allowed = Boolean(game && game.state === 'play' && game.player && !(game.ui && game.ui.screen));
+      const root = document.documentElement;
+
+      if (root) {
+        const attr = allowed ? '1' : '0';
+
+        if (root.getAttribute('data-rise-hotkeys') !== attr) {
+          root.setAttribute('data-rise-hotkeys', attr);
+        }
+      }
+    } catch {
+
+    }
+
     postLevelInfo(now);
-    postNameTags(now);
     postTargetHud(now);
     postTargetScreen(now);
     postInputState(now);
