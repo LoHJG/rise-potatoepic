@@ -17,6 +17,7 @@ const MODULE_KEYS = {
   "Kill Aura": "module.combat.killaura",
   "Name Tags": "module.render.nametags",
   "Speed": "module.movement.speed",
+  "Sprint": "module.movement.sprint",
   "Target Info": "module.render.targetinfo",
   "Test": "module.other.test",
   "Aim Bot": "module.ghost.aimbot",

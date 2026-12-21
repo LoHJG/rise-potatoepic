@@ -55,6 +55,8 @@
 
     const modeSetting = module.settings.find((entry) => entry.n === 'Attack Mode');
     const modeValue = modeSetting?.vals?.[modeSetting.v];
+    const attackModeSetting = module.settings.find((entry) => entry.n === 'Mode');
+    const attackModeValue = attackModeSetting?.vals?.[attackModeSetting.v];
     const espSetting = module.settings.find((entry) => entry.n === 'Target ESP Mode');
     const espValue = espSetting?.vals?.[espSetting.v];
     const boxSetting = module.settings.find((entry) => entry.n === 'Box Mode');
@@ -70,6 +72,7 @@
       module: 'killaura',
       enabled: Boolean(module.on),
       mode: ['Single', 'Multi', 'Switch'].includes(modeValue) ? modeValue : 'Switch',
+      attackMode: attackModeValue === 'Vanilla' ? 'Vanilla' : 'PotatoEpic',
       range: Math.max(0, Math.min(1000, Number(setting(module, 'Range', 20)) || 0)),
       attackThroughWalls: Boolean(setting(module, 'Attack through walls', true)),
       randomAimPoint: Boolean(setting(module, 'Random aim point', false)),
@@ -104,6 +107,13 @@
       d: 'Single stays on one target; Multi fires one shot at every target in range; Switch cycles after each attack.',
       v: 2,
       vals: ['Single', 'Multi', 'Switch']
+    },
+    {
+      t: 'e',
+      n: 'Mode',
+      d: 'PotatoEpic fires held guns; Vanilla performs the vanilla swing attack with held item cooldown.',
+      v: 0,
+      vals: ['PotatoEpic', 'Vanilla']
     },
     {
       t: 'n',
@@ -200,6 +210,7 @@
       attackThroughWalls: true,
       randomAimPoint: false,
       moveFix: false,
+      attackMode: 'PotatoEpic',
       espMode: 'Ring',
       coloredSigmaRing: true,
       boxMode: 'Above',
@@ -516,15 +527,29 @@
       const originalTick = player.tick;
 
       const wrapped = function auraPlayerTick(...args) {
+        const oldYaw = aimYaw;
+        const oldPitch = aimPitch;
+
+        if (!config.moveFix) {
+          aimYaw = null;
+          aimPitch = null;
+
+          try {
+            return originalTick.apply(this, args);
+          } finally {
+            aimYaw = oldYaw;
+            aimPitch = oldPitch;
+          }
+        }
+
         const state = clientMoveFixState;
         const jumping = Boolean(args[0]?.jump);
         clientMoveFixState = null;
 
-        if (!config.moveFix || (!state && !(jumping && renderAim))) {
+        if (!state && !(jumping && renderAim)) {
           return originalTick.apply(this, args);
         }
 
-        const oldYaw = aimYaw;
         aimYaw = state ? state.toYaw : renderAim.yaw;
 
         try {
@@ -781,6 +806,7 @@
 
         if (
           enabled &&
+          config.attackMode === 'PotatoEpic' &&
           target &&
           aimPoint &&
           renderAim &&
@@ -808,6 +834,74 @@
 
         return result;
       };
+    }
+
+    function vanillaAttackReady(game, player) {
+      if (!game || !player || player.usingItem) {
+        return false;
+      }
+
+      if (Number(game.attackCd) > 0) {
+        return false;
+      }
+
+      const speed = typeof game.attackSpeed === 'function' ? Number(game.attackSpeed()) : 4;
+      const period = 20 / Math.max(0.1, Number.isFinite(speed) && speed > 0 ? speed : 4);
+      const strength = typeof game.attackStrength === 'function'
+        ? Number(game.attackStrength(0.5))
+        : ((Number(player.attackT) || 0) + 0.5) / period;
+
+      return Number.isFinite(strength) && strength >= 0.999;
+    }
+
+    function attemptVanillaAttack(game, actor) {
+      if (
+        !enabled ||
+        config.attackMode !== 'Vanilla' ||
+        !game ||
+        game.state !== 'play' ||
+        game.ui?.screen ||
+        !actor
+      ) {
+        return;
+      }
+
+      const player = game.player;
+      const entity = actor._entity;
+
+      if (
+        !player ||
+        player === actor ||
+        player.dead ||
+        Number(player.deathTime) > 0 ||
+        !entity ||
+        entity.dead ||
+        Number(entity.deathTime) > 0 ||
+        !vanillaAttackReady(game, player)
+      ) {
+        return;
+      }
+
+      if (game.net) {
+        if (entity.netId == null || typeof game.net.send !== 'function') {
+          return;
+        }
+
+        game.net.send({ t: 'attack', id: entity.netId });
+        game.net.send({ t: 'swing' });
+        player.swing();
+        player.attackT = 0;
+        game.attackCd = 4;
+        return;
+      }
+
+      if (typeof game.attack !== 'function') {
+        return;
+      }
+
+      game.targetPart = null;
+      game.attack(entity);
+      game.attackCd = Math.max(2, Number(game.attackCd) || 0);
     }
 
     function currentAimInjection() {
@@ -1149,6 +1243,7 @@
         attackThroughWalls: data.attackThroughWalls !== false,
         randomAimPoint: data.randomAimPoint === true,
         moveFix: data.moveFix === true,
+        attackMode: data.attackMode === 'Vanilla' ? 'Vanilla' : 'PotatoEpic',
         espMode: ['Ring', 'Box', 'None'].includes(data.espMode) ? data.espMode : 'Ring',
         coloredSigmaRing: data.coloredSigmaRing !== false,
         boxMode: ['Above', 'Full'].includes(data.boxMode) ? data.boxMode : 'Above',
@@ -1157,6 +1252,11 @@
       };
       enabled = Boolean(data.enabled);
       randomAimEpoch++;
+
+      if (config.attackMode !== 'PotatoEpic') {
+        setAuraMouseHeld(false);
+        setFireHeld(false);
+      }
 
       if (!enabled) {
         target = null;
@@ -1249,7 +1349,14 @@
       installLookHook();
       exposeAimWrite();
       installAimTick();
-      setAuraMouseHeld(true);
+
+      if (config.attackMode === 'Vanilla') {
+        setAuraMouseHeld(false);
+        setFireHeld(false);
+        attemptVanillaAttack(window.game, target);
+      } else {
+        setAuraMouseHeld(true);
+      }
     });
 
     let espCanvas = null;
