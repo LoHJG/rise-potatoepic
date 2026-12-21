@@ -19,23 +19,16 @@
   let visible = null;
 
   function syncVisibility() {
-    const shouldShow = Boolean(S.open || S.hudEditor);
-    const interactive = Boolean(S.hudEditor);
+    const shouldShow = Boolean(S.open);
 
     host.style.display = 'block';
-    host.style.pointerEvents = interactive ? 'auto' : 'none';
-    host.style.cursor = S.hudEditor ? 'move' : '';
+    host.style.pointerEvents = 'none';
+    host.style.cursor = '';
 
     if (shouldShow) {
       root.setAttribute('data-rise-open', '');
     } else {
       root.removeAttribute('data-rise-open');
-    }
-
-    if (interactive && visible !== true) {
-      requestAnimationFrame(() => {
-        host.focus({ preventScroll: true });
-      });
     }
 
     if (!shouldShow && visible === true) {
@@ -69,7 +62,6 @@
   document.addEventListener(EVENTS.open, () => setOpen(true));
   document.addEventListener(EVENTS.close, () => setOpen(false));
   document.addEventListener(EVENTS.toggle, () => setOpen(!S.open));
-  document.addEventListener('rise:hud-editor', syncVisibility);
   document.addEventListener('rise:ui:refresh', syncVisibility);
 
   window.addEventListener('rise:key', (event) => {

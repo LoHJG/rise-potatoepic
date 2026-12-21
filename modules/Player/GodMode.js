@@ -23,6 +23,17 @@
     return null;
   }
 
+  function setting(module, name, fallback) {
+    const entry = module.settings.find((value) => value.n === name);
+    return entry ? entry.v : fallback;
+  }
+
+  function modeName(module) {
+    const entry = module.settings.find((value) => value.n === 'Mode');
+    const index = Number(setting(module, 'Mode', 0)) || 0;
+    return entry && Array.isArray(entry.vals) && entry.vals[index] ? String(entry.vals[index]) : 'Vanilla';
+  }
+
   function syncConfig() {
     const module = getMod('God Mode');
 
@@ -35,7 +46,8 @@
       channel: CHANNEL,
       type: 'config',
       module: 'godmode',
-      enabled: Boolean(module.on)
+      enabled: Boolean(module.on),
+      mode: modeName(module)
     };
     const key = JSON.stringify(config);
 
@@ -60,8 +72,10 @@
     desc: 'Prevents people from damaging you on some servers',
     cat: 'Player',
     nm: { l: 'godmode', ls: 'god mode', n: 'GodMode', ns: 'God Mode' },
-    disp: '',
-    settings: [],
+    disp: 'Mode',
+    settings: [
+      { t: 'e', n: 'Mode', d: 'Select the god mode mode.', v: 0, vals: ['Vanilla', 'NoPacket'] }
+    ],
     onRender: syncConfig,
     onEnable() {
       lastSentAt = 0;
@@ -94,7 +108,124 @@
 
   function installGame(bridge) {
     let enabled = false;
+    let mode = 'Vanilla';
     let hook = null;
+
+    function isStatePacket(object) {
+      if (!object || typeof object !== 'object' || Array.isArray(object)) {
+        return false;
+      }
+
+      if (object.t === 's') {
+        return true;
+      }
+
+      const keys = Object.keys(object);
+
+      if (!keys.length) {
+        return false;
+      }
+
+      const first = object[keys[0]];
+
+      if (first === 's') {
+        return true;
+      }
+
+      if (typeof first !== 'string' || keys.length < 8) {
+        return false;
+      }
+
+      const numeric = (value) => typeof value === 'number' && Number.isFinite(value);
+      const position = object[keys[3]];
+
+      if (
+        !numeric(object[keys[1]]) ||
+        !numeric(object[keys[2]]) ||
+        !Array.isArray(position) ||
+        position.length !== 3 ||
+        !position.every(numeric) ||
+        !numeric(object[keys[4]]) ||
+        !numeric(object[keys[5]]) ||
+        typeof object[keys[6]] !== 'boolean'
+      ) {
+        return false;
+      }
+
+      for (let index = 7; index < keys.length - 1; index += 1) {
+        const next = object[keys[index + 1]];
+
+        if (numeric(object[keys[index]]) && (typeof next === 'string' || next === null)) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    function decodePayload(value) {
+      if (typeof value !== 'string') {
+        return value;
+      }
+
+      try {
+        return JSON.parse(value);
+      } catch {
+        return null;
+      }
+    }
+
+    function isStateSend(data) {
+      if (typeof data !== 'string') {
+        return false;
+      }
+
+      let parsed;
+
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        return false;
+      }
+
+      if (!parsed || typeof parsed !== 'object') {
+        return false;
+      }
+
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed.slice(0, 2)) {
+          if (isStatePacket(decodePayload(entry))) {
+            return true;
+          }
+        }
+
+        return false;
+      }
+
+      return isStatePacket(parsed);
+    }
+
+    function installPacketFilter() {
+      const proto = window.WebSocket && window.WebSocket.prototype;
+
+      if (!proto || typeof proto.send !== 'function' || proto.send.__riseNoPacket) {
+        return;
+      }
+
+      const nativeSend = proto.send;
+      const wrapped = function riseNoPacketSend(data) {
+        if (enabled && mode === 'NoPacket' && isStateSend(data)) {
+          return undefined;
+        }
+
+        return nativeSend.apply(this, arguments);
+      };
+
+      Object.defineProperty(wrapped, '__riseNoPacket', { value: true });
+      proto.send = wrapped;
+    }
+
+    installPacketFilter();
 
     function maxHealth(player) {
       const value = Number(player?.maxHealth ?? player?.maxHp ?? player?.maxHealthValue ?? 20);
@@ -317,6 +448,7 @@
       }
 
       enabled = Boolean(data.enabled);
+      mode = data.mode === 'NoPacket' ? 'NoPacket' : 'Vanilla';
       reconcile(window.game);
     });
 

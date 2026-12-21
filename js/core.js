@@ -187,7 +187,6 @@ const S={
   picker:null, pickerDrag:null,
   tooltip:'', tipAlpha:1, clickAnim:1, bindBool:null, binding:null,
   hintKilled:false,
-  hudEditor:false,
   riseTheme:-1
 };
 

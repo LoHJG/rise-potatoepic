@@ -270,14 +270,15 @@ export function createInterface(H) {
     const ccn = (IF && gv(IF, "customClientName")) || "";
     if (ccn) tx(ccn, 6 + H.tw(lg, 36, FT.M) + 2, 6, 18, c[1], FT.M, c[1]);
 
+    const ver = riseVersion();
+    const USER = riseUserName();
     const f5 = H.tw("Version:", 18, FT.M);
-    const f6 = H.tw("6.9.5", 18, FT.B);
+    const f6 = H.tw(ver, 18, FT.B);
     const f7 = H.tw("User:", 20, FT.P);
-    const USER = "Player";
     const f8 = H.tw(USER, 20, FT.P);
     const f9 = W - (f5 + f6 + f7 + f8) - 6;
     tx("Version:", f9, f3, 18, GRAY, FT.P, GRAY);
-    tx("6.9.5", f9 + f5, f3, 18, GRAY, FT.B, GRAY);
+    tx(ver, f9 + f5, f3, 18, GRAY, FT.B, GRAY);
     const f10 = f9 + f5 + f6 + 5;
     tx("User:", f10, f3, 20, GRAY, FT.P, GRAY);
     tx(USER, f10 + f7, f3, 18, GRAY, FT.M, GRAY);
@@ -391,7 +392,7 @@ export function createInterface(H) {
     const name = "Rise";
     const d = new Date();
     const tm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + ":" + String(d.getSeconds()).padStart(2, "0");
-    const s1 = name + " Client | 6.9.5 | " + "Player" + " | " + tm;
+    const s1 = name + " Client | " + riseVersion() + " | " + riseUserName() + " | " + tm;
     const w = (f.f === MCF.f && f.s === MCF.s ? 0 : 8) + H.tw(s1, f.s, f.f);
     if (lay.sh) {
       frost(2, 3, w, 15);
@@ -404,6 +405,27 @@ export function createInterface(H) {
       H.TD(ch, 6 + j, 8, f.s, col(acc(i, i)), f.f);
       j += H.tw(ch, f.s, f.f);
     }
+  }
+
+  function riseVersion() {
+    try {
+      const value = document.documentElement ? document.documentElement.getAttribute('data-rise-version') : '';
+      return value ? String(value) : 'Unknown';
+    } catch {
+      return 'Unknown';
+    }
+  }
+
+  function riseUserName() {
+    try {
+      if (typeof Account !== 'undefined' && Account && Account.loggedIn) {
+        const name = String(Account.name || '').trim();
+        if (name) return name;
+      }
+    } catch {
+
+    }
+    return 'None';
   }
 
   const HD = () => (H.hudData ? H.hudData() : null) || { fps: 0, bps: 0, nametags: [] };
@@ -1435,9 +1457,465 @@ export function createInterface(H) {
     HR['Target Info'] = HR.TargetInfo;
   }
 
+  let hbSelX = null;
+  let hbXp = null;
+  let hbLastAt = 0;
+  function hbIcon(col, row, x, y, size) {
+    const id = H.TEX && H.TEX.mcIcons;
+
+    if (!id) {
+      return;
+    }
+
+    const u0 = (16 + col * 9) / 256;
+    const v0 = (row * 9) / 256;
+    H.IMGPX(id, x, y, size, size, u0, v0, u0 + 9 / 256, v0 + 9 / 256, 0xffffffff);
+  }
+
+  function hbVitals(data, W, Hh, K) {
+    if (data.creative) {
+      return;
+    }
+
+    const n = W / 2 - 91 * K;
+    const heartsY = Hh - 39 * K;
+    const health = Number(data.health) || 0;
+    const maxHealth = Math.max(Number(data.maxHealth) || 20, Math.ceil(health));
+    const absorption = Math.ceil(Number(data.absorption) || 0);
+    const maxHearts = Math.ceil(maxHealth / 2);
+    const absHearts = Math.ceil(absorption / 2);
+    const rows = Math.max(1, Math.ceil((maxHealth + absorption) / 20));
+    const rowH = Math.max(10 - (rows - 2), 3) * K;
+    const hardcore = Boolean(data.hardcore);
+    const heartRow = hardcore ? 5 : 0;
+    const effects = data.effects || {};
+    const style = effects.poison ? 'poison' : effects.wither ? 'wither' : 'normal';
+    const tick = Number(data.tickCount) || 0;
+    const low = health + absorption <= 4;
+    const regen = effects.regeneration ? tick % Math.ceil(maxHealth + 5) : -1;
+    const size = 9 * K;
+    let absLeft = absorption;
+
+    for (let i = maxHearts + absHearts - 1; i >= 0; i -= 1) {
+      const x = n + (i % 10) * 8 * K;
+      let y = heartsY - Math.floor(i / 10) * rowH;
+
+      if (low) {
+        y += Math.round(K * Math.sin(1.7 * tick + 3.1 * i));
+      }
+
+      if (i === regen) {
+        y -= 2 * K;
+      }
+
+      hbIcon(0, heartRow, x, y, size);
+
+      if (i >= maxHearts) {
+        const half = absLeft === absorption && absorption % 2 === 1;
+        absLeft -= half ? 1 : 2;
+        hbIcon(half ? 17 : 16, heartRow, x, y, size);
+        continue;
+      }
+
+      const value = Math.ceil(health) - 2 * i;
+
+      if (value >= 1) {
+        const half = value < 2;
+        let col;
+
+        if (style === 'poison') {
+          col = half ? 9 : 8;
+        } else if (style === 'wither') {
+          col = half ? 13 : 12;
+        } else {
+          col = half ? 5 : 4;
+        }
+
+        hbIcon(col, heartRow, x, y, size);
+      }
+    }
+
+    const armor = Math.max(0, Number(data.armor) || 0);
+
+    if (armor > 0) {
+      const armorY = heartsY - (rows - 1) * rowH - 10 * K;
+
+      for (let i = 0; i < 10; i += 1) {
+        const value = armor - 2 * i;
+        const col = value >= 2 ? 2 : value >= 1 ? 1 : 0;
+        hbIcon(col, 1, n + 8 * i * K, armorY, size);
+      }
+    }
+
+    const hungry = Boolean(effects.hunger);
+    const foodValue = Number(data.food) || 0;
+    const saturation = Number(data.saturation) || 0;
+
+    for (let i = 0; i < 10; i += 1) {
+      const x = n + 182 * K - 9 * K - 8 * i * K;
+      let y = heartsY;
+
+      if (saturation <= 0 && foodValue > 0 && tick % (3 * foodValue + 1) === 0) {
+        y += Math.round((Math.random() * 2 - 1) * K);
+      }
+
+      hbIcon(hungry ? 13 : 0, 3, x, y, size);
+
+      const value = foodValue - 2 * i;
+
+      if (value >= 2) {
+        hbIcon(hungry ? 8 : 4, 3, x, y, size);
+      } else if (value >= 1) {
+        hbIcon(hungry ? 9 : 5, 3, x, y, size);
+      }
+    }
+  }
+
+  function hotBar() {
+    if (!modOn('Hot Bar')) {
+      hbSelX = null;
+      hbXp = null;
+      hbLastAt = 0;
+      return;
+    }
+
+    const data = HD().hotbar;
+
+    if (!data || !data.visible) {
+      return;
+    }
+
+    const now = performance.now();
+    const dt = hbLastAt ? Math.min(100, Math.max(0, now - hbLastAt)) : 16;
+    hbLastAt = now;
+    const W = H.w();
+    const Hh = H.h();
+    const K = HUDK;
+    const infoType = (IF && gv(IF, 'informationType')) || 'Rise';
+    const rawRound = IF && gv(IF, 'roundingRadius');
+    const roundValue = Number.isFinite(Number(rawRound)) ? Number(rawRound) : 5;
+    const radius = Math.max(0, roundValue * K);
+    const accent = col(acc(0, 0));
+    const bg = SURFACE();
+    const sel = Math.max(0, Math.min(8, Number(data.sel) || 0));
+    const apX = W / 2 - 92 * K;
+    const apY = Hh - 43 * K;
+    const hbX = apX + K;
+    const hbY = apY + 18 * K;
+    const hbW = 182 * K;
+    const hbH = 22 * K;
+    const targetSel = apX + sel * 20 * K;
+
+    if (hbSelX === null) {
+      hbSelX = targetSel;
+    }
+
+    hbSelX += (targetSel - hbSelX) * Math.min(1, 0.03 * dt);
+
+    const showXP = modVal('Hot Bar', 'Show XP Bar', 1) !== 0;
+    const xpValue = Math.max(0, Math.min(1, Number(data.xpProgress) || 0));
+    const hasXP = showXP && xpValue > 0;
+
+    if (hbXp === null) {
+      hbXp = hasXP ? xpValue : 0;
+    }
+
+    if (hasXP) {
+      hbXp += (xpValue - hbXp) * 0.1;
+    }
+
+    const xpX = apX + K;
+    const xpY = apY + 14 * K;
+    const xpW = 181 * K;
+    const xpH = 3 * K;
+    const xpR = Math.min(radius, 2 * K);
+
+    if (infoType === 'Rise') {
+      if (lay.sh) {
+        H.bloom(hbX + 0.5, hbY + 0.5, hbW - 1, hbH - 2, lay.bloom, radius + K, C(0, 0, 0, 190 / 255));
+        H.frost(hbX, hbY, hbW, hbH, lay.blurR, radius);
+
+        if (hasXP) {
+          H.frost(xpX, xpY, 182 * K, xpH, lay.blurR, xpR);
+        }
+      }
+
+      if (hasXP) {
+        H.R(xpX, xpY, xpW, xpH, bg, xpR, 0);
+        H.R(xpX, apY + 14.4 * K, xpW * Math.max(0, Math.min(1, hbXp)), xpH, accent, xpR, 0);
+      }
+
+      H.R(hbX, hbY, hbW, hbH, bg, radius, 0);
+      H.R(hbSelX + K, hbY, 22 * K, 22 * K, bg, 8 * K, 0);
+    } else {
+      hbSprite('hotbar', hbX, hbY, 182 * K, 22 * K);
+      hbSprite('hotbar_sel', hbSelX + K, Hh - 26 * K, 24 * K, 24 * K);
+
+      if (hasXP) {
+        const tx = W / 2 - 91 * K;
+        const ty = Hh - 28.5 * K;
+        hbSprite('xp_bg', tx, ty, 182 * K, 5 * K);
+        const xpId = H.hudTex ? H.hudTex('xp_fg') : null;
+
+        if (xpId) {
+          H.IMGPX(xpId, tx, ty, Math.floor(Math.max(0, Math.min(1, hbXp)) * 182) * K, 5 * K, 0, 0, Math.max(0.001, Math.min(1, hbXp)), 1, 0xffffffff);
+        }
+      }
+    }
+
+    const slots = data.slots || [];
+
+    for (let i = 0; i < 9; i += 1) {
+      const key = slots[i];
+
+      if (!key) {
+        continue;
+      }
+
+      const id = H.hudTex ? H.hudTex(key) : null;
+
+      if (!id) {
+        continue;
+      }
+
+      const ix = W / 2 - 90 * K + i * 20 * K + 2 * K;
+      const iy = Hh - 23 * K;
+      H.IMG(id, ix, iy, 16 * K, 16 * K, 0xffffffff);
+    }
+
+    if (showXP && Number(data.xpLevel) > 0) {
+      const text = String(data.xpLevel);
+
+      if (infoType === 'Rise') {
+        const size = 18 * K;
+        const fw = H.tw(text, size, FT.M);
+        const lx = (W - fw) / 2;
+        const ly = apY + 17 * K - LH(size);
+
+        if (lay.sh) {
+          H.halo(text, lx, ly, size, accent, FT.M, lay.bloomR);
+        }
+
+        H.TD(text, lx, ly, size, C(255, 255, 255, 1), FT.M);
+      } else {
+        const size = 8 * K;
+        const fw = H.tw(text, size, FT.P);
+        const lx = (W - fw) / 2;
+        const ly = Hh - 33.5 * K;
+        H.TD(text, lx, ly, size, C(128, 255, 32, 1), FT.P);
+      }
+    }
+
+    hbVitals(data, W, Hh, K);
+  }
+
+  const chatDrag = { active: null, snaps: [] };
+  const CHAT_DRAG_DEFS = [
+    { name: 'Keystrokes', mod: 'Key Strokes', key: 'Key Strokes', alt: 'Keystrokes', dx: 100, dy: 100, dw: 144, dh: 144 },
+    { name: 'TargetInfo', mod: 'Target Info', key: 'TargetInfo', alt: 'Target Info', dx: 200, dy: 200, dw: 260, dh: 96 },
+    { name: 'FPSCounter', mod: 'FPS Counter', key: 'FPSCounter', alt: '', dx: 200, dy: 200, dw: 90, dh: 42 },
+    { name: 'BPSCounter', mod: 'BPS Counter', key: 'BPSCounter', alt: '', dx: 200, dy: 246, dw: 90, dh: 42 }
+  ];
+
+  function chatDragOpen() {
+    if (!IF || !IF._on) return false;
+    try {
+      if (st && st.open) return false;
+    } catch {
+
+    }
+    try {
+      if (document.documentElement && document.documentElement.getAttribute('data-rise-imgui-open') === '1') return false;
+    } catch {
+
+    }
+    try {
+      const palette = window.__risePalette;
+      if (palette && typeof palette.isOpen === 'function' && palette.isOpen()) return false;
+    } catch {
+
+    }
+    try {
+      if (H.chatOpen) return Boolean(H.chatOpen());
+    } catch {
+
+    }
+    const data = HD();
+    return Boolean(data && data.chat && data.chat.open);
+  }
+
+  function chatDragRects() {
+    const list = [];
+    const lay0 = HL();
+    for (const def of CHAT_DRAG_DEFS) {
+      if (!modOn(def.mod)) continue;
+      const rect = HR[def.key] || (def.alt ? HR[def.alt] : null);
+      const lp = lay0[def.name] || (def.alt ? lay0[def.alt] : null);
+      const x = rect ? Number(rect.x) : lp ? Number(lp.x) : def.dx;
+      const y = rect ? Number(rect.y) : lp ? Number(lp.y) : def.dy;
+      const w = rect && Number(rect.w) > 0 ? Number(rect.w) : def.dw;
+      const h = rect && Number(rect.h) > 0 ? Number(rect.h) : def.dh;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+      list.push({ name: def.name, x, y, w, h });
+    }
+    return list;
+  }
+
+  function chatDragSetPos(d, x, y, final) {
+    d.x = x;
+    d.y = y;
+    if (H.moveHud) {
+      H.moveHud(d.name, x, y, final);
+      return;
+    }
+    try {
+      const layout = HL();
+      layout[d.name] = { x, y };
+    } catch {
+
+    }
+  }
+
+  function chatDragUpdate(mx, my) {
+    const d = chatDrag.active;
+    if (!d) return;
+    const W = H.w();
+    const Hh = H.h();
+    const qd = 4.5;
+    let x = mx - d.ox;
+    let y = my - d.oy;
+    const others = chatDragRects().filter((rect) => rect.name !== d.name);
+    const linesX = [
+      { p: W / 2, a: [0, 0.5, 1] },
+      { p: qd, a: [0] },
+      { p: W - qd, a: [1] }
+    ];
+    const linesY = [
+      { p: Hh / 2, a: [0, 0.5, 1] },
+      { p: qd, a: [0] },
+      { p: Hh - qd, a: [1] }
+    ];
+    for (const o of others) {
+      linesX.push({ p: o.x + o.w + qd, a: [0] });
+      linesX.push({ p: o.x - qd, a: [1] });
+      linesY.push({ p: o.y, a: [1] });
+      linesY.push({ p: o.y + o.h, a: [0] });
+    }
+    let bestX = null;
+    let bestXd = 5;
+    for (const line of linesX) {
+      for (const anchor of line.a) {
+        const candidate = line.p - anchor * d.w;
+        const dist = Math.abs(x - candidate);
+        if (dist < bestXd) {
+          bestXd = dist;
+          bestX = { x: candidate, p: line.p };
+        }
+      }
+    }
+    let bestY = null;
+    let bestYd = 5;
+    for (const line of linesY) {
+      for (const anchor of line.a) {
+        const candidate = line.p - anchor * d.h;
+        const dist = Math.abs(y - candidate);
+        if (dist < bestYd) {
+          bestYd = dist;
+          bestY = { y: candidate, p: line.p };
+        }
+      }
+    }
+    if (bestX) x = bestX.x;
+    if (bestY) y = bestY.y;
+    x = Math.max(qd, Math.min(W - d.w - qd, x));
+    y = Math.max(qd, Math.min(Hh - d.h - qd, y));
+    d.snaps = [];
+    if (bestX && Math.abs(x - bestX.x) < 0.01) d.snaps.push({ axis: 'v', p: bestX.p });
+    if (bestY && Math.abs(y - bestY.y) < 0.01) d.snaps.push({ axis: 'h', p: bestY.p });
+    chatDragSetPos(d, x, y, false);
+  }
+
+  function chatDragBegin(mx, my) {
+    const list = chatDragRects();
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const rect = list[i];
+      if (mx < rect.x || mx > rect.x + rect.w || my < rect.y || my > rect.y + rect.h) continue;
+      chatDrag.active = {
+        name: rect.name,
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        ox: mx - rect.x,
+        oy: my - rect.y,
+        snaps: []
+      };
+      chatDragUpdate(mx, my);
+      return true;
+    }
+    return false;
+  }
+
+  function chatDragEnd(save) {
+    const d = chatDrag.active;
+    if (!d) return;
+    if (save) chatDragSetPos(d, d.x, d.y, true);
+    chatDrag.active = null;
+    chatDrag.snaps = [];
+  }
+
+  function drawChatDrag() {
+    if (!chatDrag.active || !chatDrag.snaps.length) return;
+    H.set(1, 0, 0);
+    try {
+      for (const snap of chatDrag.snaps) {
+        if (snap.axis === 'v') {
+          H.R(snap.p - 0.25, 0, 0.5, H.h(), C(255, 255, 255, 60 / 255), 0);
+        } else {
+          H.R(0, snap.p - 0.25, H.w(), 0.5, C(255, 255, 255, 60 / 255), 0);
+        }
+      }
+    } finally {
+      H.restore();
+    }
+  }
+
+  function installChatDrag() {
+    window.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || !chatDragOpen()) return;
+      const mx = Number(event.clientX);
+      const my = Number(event.clientY);
+      if (!Number.isFinite(mx) || !Number.isFinite(my)) return;
+      if (!chatDragBegin(mx, my)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('mousemove', (event) => {
+      if (!chatDrag.active) return;
+      if (!chatDragOpen()) {
+        chatDragEnd(true);
+        return;
+      }
+      chatDragUpdate(Number(event.clientX), Number(event.clientY));
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('mouseup', (event) => {
+      if (!chatDrag.active || event.button !== 0) return;
+      if (chatDragOpen()) chatDragUpdate(Number(event.clientX), Number(event.clientY));
+      chatDragEnd(true);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('blur', () => {
+      if (chatDrag.active) chatDragEnd(true);
+    });
+  }
+
   function extras() {
     H.set(1, 0, 0);
 
+    if (modOn('Hot Bar')) hotBar();
     if (modOn('FPS Counter')) counter('FPSCounter', 'FPS Counter', 'FPS', String(Math.round(Number(HD().fps) || 0)));
     if (modOn('BPS Counter')) counter('BPSCounter', 'BPS Counter', 'BPS', String(HD().bps || '0.00'));
     if (modOn('Key Strokes')) keyStrokes();
@@ -2012,8 +2490,8 @@ export function createInterface(H) {
   }
   function draw() {
     drawPalette();
+    if (chatDrag.active && !chatDragOpen()) chatDragEnd(true);
     if (!IF || !IF._on) return;
-    
     if (H.inGame && !H.inGame()) return;
     H.set(lay.S, H.ox ? H.ox() : 0, H.oy ? H.oy() : 0);
     if (lay.mode === "Modern") modern();
@@ -2023,7 +2501,10 @@ export function createInterface(H) {
     if (modOn("Chat")) chat();
     H.restore();
     extras();
+    drawChatDrag();
   }
+
+  installChatDrag();
 
   return { frame, draw };
 }

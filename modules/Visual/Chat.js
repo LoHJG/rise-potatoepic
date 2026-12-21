@@ -98,6 +98,7 @@
       { t: 'b', n: 'Image Chat', d: 'Renders images from links in chat.', v: 1 },
       { t: 'b', n: 'Pinyin Chinese IME', d: 'Chinese IME support for the chat input.', v: 0 }
     ],
+    defaultOn: true,
     renderOrder: 34,
     onRender: draw,
     onEnable() {

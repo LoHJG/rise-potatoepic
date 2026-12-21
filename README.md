@@ -5,4 +5,4 @@
 
 HUD也基本删除Solstice UI转向Rise UI
 
-可用控制台命令与Sol相同只不过前缀改为Rise
+ClickGui默认右Shift开启，快捷命令通过.呼出

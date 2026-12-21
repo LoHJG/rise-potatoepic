@@ -11,13 +11,18 @@
   try {
     const root = document.documentElement;
     const base = chrome.runtime.getURL('');
+    const version = chrome.runtime.getManifest().version;
+    const apply = (element) => {
+      element.setAttribute('data-rise-extension-base', base);
+      element.setAttribute('data-rise-version', version);
+    };
 
     if (root) {
-      root.setAttribute('data-rise-extension-base', base);
+      apply(root);
     } else {
       document.addEventListener('DOMContentLoaded', () => {
         try {
-          document.documentElement.setAttribute('data-rise-extension-base', base);
+          apply(document.documentElement);
         } catch {
 
         }

@@ -888,7 +888,7 @@
       return;
     }
 
-    if (S.open || S.hudEditor || S.binding || S.bindBool) {
+    if (S.open || S.binding || S.bindBool) {
       return;
     }
 
@@ -4071,11 +4071,11 @@
     const clickGui = typeof getMod === 'function' ? getMod('ClickGui') : null;
     const toggles = Boolean(clickGui && !S.binding && !S.bindBool && inGameHotkeysAllowed() && keyMatches(clickGui.key, code));
 
-    if (!toggles && (S.open || S.hudEditor || S.binding || S.bindBool)) {
+    if (!toggles && (S.open || S.binding || S.bindBool)) {
       return;
     }
 
-    if ((event.key === '.' || event.key === '。') && !toggles && !(S.open || S.hudEditor || S.binding || S.bindBool)) {
+    if ((event.key === '.' || event.key === '。') && !toggles && !(S.open || S.binding || S.bindBool)) {
       openPalette('game');
       event.preventDefault();
       return;
@@ -4171,7 +4171,7 @@
       }
 
       if (data.type === 'open-palette') {
-        if (S.open || S.hudEditor || S.binding || S.bindBool || window.__RISE_HUD__?.chat?.open) {
+        if (S.open || S.binding || S.bindBool || window.__RISE_HUD__?.chat?.open) {
           return;
         }
 

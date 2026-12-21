@@ -370,51 +370,6 @@
     return gfx;
   }
 
-  let targetHudShotId = 0;
-  let targetHudShotDamage = 0;
-  let targetHudShotTarget = '';
-
-  function targetHudTargetId(entity) {
-    return String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? '');
-  }
-
-  function installXZHooks() {
-    const xz = window.XZ;
-
-    if (!xz || typeof xz.onFired !== 'function' || xz.onFired.__riseTargetHud) {
-      return;
-    }
-
-    const original = xz.onFired;
-
-    const wrapped = function riseTargetHudFired(firedGame, player, ...args) {
-      try {
-        const target = window.RiseAuraTarget;
-        const entity = target?._entity;
-
-        if (firedGame?.player === player && entity) {
-          const gun = typeof xz.gun === 'function' ? xz.gun(player.inv?.held) : null;
-          const damage = Number(gun?.dmg ?? gun?.damage) || 0;
-
-          if (damage > 0) {
-            targetHudShotId++;
-            targetHudShotDamage = damage
-              * (Number(gun.head) || 2)
-              * Math.max(1, Number(gun.pellets) || 1);
-            targetHudShotTarget = targetHudTargetId(entity);
-          }
-        }
-      } catch {
-
-      }
-
-      return original.apply(this, arguments);
-    };
-
-    Object.defineProperty(wrapped, '__riseTargetHud', { value: true });
-    xz.onFired = wrapped;
-  }
-
   function installGameHooks() {
     const next = window.game;
     if (!next || next === hookedGame) return;
@@ -469,8 +424,8 @@
   const hudHeadCache = new Map();
   const hudHatCache = new Map();
   const hudHeadLoading = new Set();
-  let lastHudAt = 0;
-  let lastHudHiddenAt = 0;
+  let lastTargetInfoAt = 0;
+  let lastTargetInfoHiddenAt = 0;
   let lastHudHeadKey = '';
   let lastHudHeadTargetId = '';
   let lastHudHeadSentAt = 0;
@@ -1348,11 +1303,62 @@
     }
   }
   window.__riseCollectNameTags = () => postNameTags(performance.now());
-  function postTargetHud(now) {
+  function postTargetInfo(now) {
     if (window.parent === window) return;
 
-    if (now - lastHudAt < 33) return;
-    lastHudAt = now;
+    if (now - lastTargetInfoAt < 33) return;
+    lastTargetInfoAt = now;
+
+    const ui = game && game.ui;
+    const screen = ui && ui.screen;
+    const chatScreen = Boolean(
+      screen &&
+      (screen.isChat === true || /ChatScreen$/.test(String(screen.constructor && screen.constructor.name || '')))
+    );
+
+    if (game && game.state === 'play' && game.player && chatScreen) {
+      const player = game.player;
+      let selfName = '';
+
+      try {
+        if (typeof Account !== 'undefined' && Account && Account.loggedIn && Account.name) {
+          selfName = String(Account.name);
+        }
+      } catch {
+
+      }
+
+      if (!selfName) {
+        selfName = String(game.playerName || (game.settings && game.settings.netName) || 'Player');
+      }
+
+      const health = Number(player.health) || 0;
+      const maxHealth = Number(player.maxHealth) || 20;
+      const preview = {
+        hasTarget: true,
+        preview: true,
+        at: now,
+        distance: 0,
+        portrait: null,
+        id: 'self',
+        name: selfName,
+        health,
+        healthKnown: true,
+        maxHealth,
+        localHealth: health,
+        absorption: Number(player.absorption) || 0,
+        hurtTime: 0,
+        hurtD6: 0,
+        headKey: 'self',
+        head: null,
+        hat: null,
+        status: 'Winning'
+      };
+
+      window.__RISE_HOST_TARGET_INFO__ = preview;
+      lastTargetInfoHiddenAt = 0;
+      return;
+    }
 
     const actor = window.RiseAuraTarget;
     const targetAt = Number(window.RiseAuraTargetAt) || 0;
@@ -1364,20 +1370,17 @@
     );
 
     if (!fresh) {
-      if (now - lastHudHiddenAt < 120) return;
-      lastHudHiddenAt = now;
+      if (now - lastTargetInfoHiddenAt < 120) return;
+      lastTargetInfoHiddenAt = now;
       const hidden = {
-        channel: 'rise-targethud',
-        type: 'state',
         hasTarget: false
       };
 
       window.__RISE_HOST_TARGET_INFO__ = hidden;
-      window.parent.postMessage(hidden, PARENT_ORIGIN);
       return;
     }
 
-    lastHudHiddenAt = 0;
+    lastTargetInfoHiddenAt = 0;
     const entity = actor._entity;
     const skin = targetSkin(actor);
     const headKey = skin || 'default';
@@ -1437,8 +1440,6 @@
     }
 
     const payload = {
-      channel: 'rise-targethud',
-      type: 'state',
       hasTarget: true,
       at: now,
       distance,
@@ -1452,8 +1453,6 @@
       absorption: Number(actor.absorption) || 0,
       hurtTime: Number(actor.hurtTime) || 0,
       hurtD6: Number(actor.hurtTime) > 0 ? (Number(actor.hurtTime) - renderPartial) * 0.5 : 0,
-      lastDamage: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotDamage : 0,
-      damageId: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotId : 0,
       headKey,
       head: sendHead,
       hat: sendHat,
@@ -1461,7 +1460,6 @@
     };
 
     window.__RISE_HOST_TARGET_INFO__ = payload;
-    window.parent.postMessage(payload, PARENT_ORIGIN);
   }
 
   function projectBoxFrame(box, vp, vw, vh) {
@@ -1594,7 +1592,7 @@
     }
 
     postLevelInfo(now);
-    postTargetHud(now);
+    postTargetInfo(now);
     postTargetScreen(now);
     postInputState(now);
 

@@ -6,6 +6,7 @@
   const INTERFACE_KEY = 'rise.interface.v2';
   const INTERFACE_NAME = 'Interface';
   const CLICKGUI_NAME = 'Click GUI';
+  const HUD_DRAG_NAMES = new Set(['Keystrokes', 'TargetInfo', 'FPSCounter', 'BPSCounter']);
 
   let canvas = null;
   let started = false;
@@ -38,8 +39,6 @@
     FastStop: 'Fast Stop',
     CreativeInv: 'Creative Inv',
     GodMode: 'God Mode',
-    HudEditor: 'HUD Editor',
-    TargetHUD: 'Target HUD',
     CookieLogin: 'Cookie Login'
   };
 
@@ -802,6 +801,25 @@
 
     if (data.type === 'hudRects') {
       if (data.rects && typeof data.rects === 'object') remoteHudRects = data.rects;
+      return;
+    }
+
+    if (data.type === 'hudMove') {
+      const name = String(data.name || '');
+      const x = Number(data.x);
+      const y = Number(data.y);
+
+      if (!HUD_DRAG_NAMES.has(name) || !Number.isFinite(x) || !Number.isFinite(y)) {
+        return;
+      }
+
+      HUD_LAYOUT[name] = { x, y };
+
+      if (data.final) {
+        if (typeof hudSave === 'function') hudSave();
+        pushHostSettings();
+      }
+
       return;
     }
 

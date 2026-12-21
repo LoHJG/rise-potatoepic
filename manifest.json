@@ -49,16 +49,15 @@
         "modules/Visual/ClickGui.js",
         "modules/Visual/RiseThemes.js",
         "modules/Visual/RiseDirect.js",
-        "modules/Visual/TargetHUD.js",
         "modules/Visual/TargetInfo.js",
         "modules/Visual/Esp2D.js",
+        "modules/Visual/HotBar.js",
         "modules/Visual/NameTags.js",
         "modules/Visual/FpsCounter.js",
         "modules/Visual/BpsCounter.js",
         "modules/Visual/Chat.js",
         "modules/Misc/VLTracker.js",
         "modules/Visual/Keystrokes.js",
-        "modules/Visual/HudEditor.js",
         "modules/Misc/ToggleSounds.js",
         "modules/Visual/ESP.js",
         "modules/Combat/AimBot.js",
@@ -114,6 +113,7 @@
         "extension/creative-legacy.js",
         "modules/Visual/ESP.js",
         "modules/Visual/Esp2D.js",
+        "modules/Visual/HotBar.js",
         "modules/Visual/Chat.js",
         "modules/Misc/VLTracker.js",
         "modules/Combat/AimBot.js",
@@ -143,7 +143,6 @@
     {
       "resources": [
         "assets/audio/*",
-        "assets/img/notch.png",
         "rise/*",
         "extension/cookie-writer.html",
         "extension/cookie-writer.js"
