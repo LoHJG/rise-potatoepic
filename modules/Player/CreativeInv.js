@@ -292,6 +292,21 @@
 
 
       const keys = [];
+      let nextFreeId = 0;
+
+      try {
+        for (let index = 0; index < ITEMS.length; index++) {
+          if (ITEMS[index] && index >= nextFreeId) {
+            nextFreeId = index + 1;
+          }
+        }
+      } catch {
+
+      }
+
+      if (nextFreeId < 40000) {
+        nextFreeId = 40000;
+      }
 
       for (const source of list) {
         const original = source && source.id;
@@ -318,42 +333,23 @@
           options.durability = Math.max(1, Number(source.dur) || 1);
         }
 
-        let def = null;
-
-        try {
-          if (typeof defItem === 'function') {
-            def = defItem(key, source.cn || original, options);
-          }
-        } catch {
-
+        while (ITEMS[nextFreeId]) {
+          nextFreeId++;
         }
 
-        if (!def && typeof ITEMS !== 'undefined' && ITEM_KEY) {
-          let id = 1;
+        const def = Object.assign({
+          id: nextFreeId,
+          key,
+          cn: source.cn || original,
+          stack: options.stack,
+          tex: options.tex,
+          tab: 'xzext'
+        }, options);
 
-          for (let index = 0; index < ITEMS.length; index++) {
-            if (ITEMS[index]) {
-              id = index + 1;
-            }
-          }
+        ITEMS[nextFreeId] = def;
+        ITEM_KEY[key] = nextFreeId;
+        nextFreeId++;
 
-          def = {
-            id,
-            key,
-            cn: source.cn || original,
-            stack: options.stack,
-            tex: options.tex
-          };
-
-          ITEMS[id] = def;
-          ITEM_KEY[key] = id;
-        }
-
-        if (!def) {
-          continue;
-        }
-
-        def.tab = 'xzext';
         xzeIconIds.add(def.id);
         keys.push(key);
 
