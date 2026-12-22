@@ -1,6 +1,7 @@
 import { ImGui, ImGuiImplWeb, ImVec2, ImVec4 } from "../vendor/imgui.js";
 import { createInterface } from "./interface.js";
 import { LOCALES, loadLocales, createLocalization } from "./localization.js";
+import { createNextGen } from "./nextgen.js";
 
 export async function startRiseImGui() {
 if (globalThis.__RISE_IMGUI_GAME__ === true && !globalThis.__riseAssetFetchWrapped) {
@@ -72,7 +73,9 @@ const [THEMES, KC, FLAGS] = await Promise.all([
   js(RISE_BASE + "data/themes695.json"), js(RISE_BASE + "data/keycolors.json"), js(RISE_BASE + "data/flags.json"),
 ]);
 
-for (const [file, fam] of [["psr.ttf", "Product400"], ["psm.ttf", "Product500"], ["psb.ttf", "Product700"], ["psl.ttf", "Product300"], ["ic1.ttf", "Icon1"], ["ic3.ttf", "Icon3"]]) {
+for (const [file, fam] of [["psr.ttf", "Product400"], ["psm.ttf", "Product500"], ["psb.ttf", "Product700"], ["psl.ttf", "Product300"], ["ic1.ttf", "Icon1"], ["ic3.ttf", "Icon3"],
+
+  ["rise-icons.woff2", "R7Icons"], ["rise-module-icons-20261101.ttf", "R7Module"], ["rise-icon4-20261102.ttf", "R7Icon4"], ["dreamscape.woff2", "Dreamscape"]]) {
   const buf = await (await fetch(RISE_BASE + "fonts/" + file)).arrayBuffer();
   const ff = new FontFace(fam, buf);
   await ff.load();
@@ -1015,6 +1018,46 @@ function bloomTex(wc, hc, sig, rad) {
   if (BLC.size > 96) releaseTexMap(BLC, "t");
   BLC.set(key, e);
   return e;
+}
+
+
+
+const GRC = new Map();
+function gradRound(x, y, w, h, r, ca, cb, a0, a1, rimA) {
+  const wc = Math.max(1, Math.round(L(w)));
+  const hc = Math.max(1, Math.round(L(h)));
+  const rc = Math.max(0, Math.min(Math.round(L(r)), Math.min(wc, hc) / 2));
+  const A0 = a0 == null ? 1 : a0;
+  const A1 = a1 == null ? 1 : a1;
+  const RA = rimA || 0;
+  const key = wc + "|" + hc + "|" + rc + "|" + ca.join(",") + "|" + cb.join(",") + "|" + A0.toFixed(3) + "|" + A1.toFixed(3) + "|" + RA.toFixed(3);
+  let e = GRC.get(key);
+  if (!e) {
+    const cv = document.createElement("canvas");
+    cv.width = wc;
+    cv.height = hc;
+    const cx = cv.getContext("2d");
+    const g = cx.createLinearGradient(0, 0, wc, 0);
+    g.addColorStop(0, "rgba(" + (ca[0] | 0) + "," + (ca[1] | 0) + "," + (ca[2] | 0) + "," + A0 + ")");
+    g.addColorStop(1, "rgba(" + (cb[0] | 0) + "," + (cb[1] | 0) + "," + (cb[2] | 0) + "," + A1 + ")");
+    cx.fillStyle = g;
+    cx.beginPath();
+    if (rc > 0 && cx.roundRect) cx.roundRect(0, 0, wc, hc, rc);
+    else cx.rect(0, 0, wc, hc);
+    cx.fill();
+    if (RA > 0) {
+      cx.strokeStyle = "rgba(255,255,255," + RA + ")";
+      cx.lineWidth = 1;
+      cx.beginPath();
+      if (rc > 0.5 && cx.roundRect) cx.roundRect(0.5, 0.5, wc - 1, hc - 1, Math.max(0, rc - 0.5));
+      else cx.rect(0.5, 0.5, wc - 1, hc - 1);
+      cx.stroke();
+    }
+    e = { t: tex(cv, false) };
+    if (GRC.size > 64) releaseTexMap(GRC, "t");
+    GRC.set(key, e);
+  }
+  D.AddImage(e.t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), 0xffffffff);
 }
 function bloom(x, y, w, h, sig, rad, color) {
   const wc = L(w), hc = L(h);
@@ -2080,6 +2123,69 @@ function drawEsp2D() {
   espGlowPending = glowPrims.length ? glowPrims : null;
 }
 
+
+let CLICKGUI = MODS.find((m) => /^click\s*gui$/i.test(String(m.n || ""))) || null;
+if (!CLICKGUI) {
+
+  CLICKGUI = { n: "Click GUI", c: "RENDER", d: "Opens the interface", x: [], on: false, b: "RSHIFT", _al: ["clickgui"], _riseAdded: true };
+  MODS.push(CLICKGUI);
+  let at = GLOBAL.length;
+  for (let i = 0; i < GLOBAL.length; i += 1) {
+    if (String(GLOBAL[i].n).localeCompare("Click GUI") > 0) { at = i; break; }
+  }
+  GLOBAL.splice(at, 0, CLICKGUI);
+}
+const NG_MODE = (() => {
+  if (!CLICKGUI) return null;
+  const xs = CLICKGUI.x || (CLICKGUI.x = []);
+  let v = xs.find((o) => o && o.t === "m" && /mode/i.test(String(o.n || "")));
+  if (!v) {
+    v = { n: "Mode", f: "clickGuiMode", t: "m", o: ["Modern", "NextGen"], v: "Modern" };
+    xs.push(v);
+  } else {
+    if (!Array.isArray(v.o)) v.o = [];
+    if (!v.o.includes("Modern")) v.o.unshift("Modern");
+    if (!v.o.includes("NextGen")) v.o.push("NextGen");
+    if (v.v == null) v.v = "Modern";
+  }
+  try {
+    rowMap.delete(CLICKGUI);
+  } catch {
+
+  }
+  return v;
+})();
+const ngActive = () => Boolean(NG_MODE && /nextgen/i.test(String(NG_MODE.v || "")));
+
+const ng = createNextGen({
+  R, RS, TD, tw, CLIP, UNCLIP, bloom, RR, C, Themed: CB,
+  circle: (cx, cy, r, c, seg) => D.AddCircleFilled(new ImVec2(X(cx), Y(cy)), Math.max(0.4, L(r)), c, seg || 24),
+  line: (x1, y1, x2, y2, th, c) => D.AddLine(new ImVec2(X(x1), Y(y1)), new ImVec2(X(x2), Y(y2)), c, Math.max(1, L(th))),
+  fonts: FT, MODS, CLICKGUI, THEMES, KCL,
+  I18N,
+  modName: modNameOf, modDesc: modDescOf, FN,
+  themeIndex: () => ti,
+  setTheme: (i) => { if (Number.isInteger(i) && i >= 0 && i < THEMES.length) ti = i; },
+  exec: (line) => {
+    try {
+      if (GAME_HOST) window.parent.postMessage({ channel: "rise-imgui", type: "exec", line: String(line || "") }, HOST_PARENT_ORIGIN);
+      else if (window.__riseCommands && typeof window.__riseCommands.run === "function") window.__riseCommands.run(String(line || ""), false);
+    } catch {
+
+    }
+  },
+  accent: () => accent(0),
+  getRow, pushValue, vhid, st,
+  Anim, step, EXPO, LINEAR,
+  gradRound,
+  gradAnim: (cols, x, y, w, h, r, f, alpha, dir) => gradAnim(cols, x, y, w, h, r, f, alpha, dir),
+  gradHalo: (cols, x, y, w, h, r, f, alpha, dir) => gradHalo(cols, x, y, w, h, r, f, alpha, dir),
+  gradRb: (x, y, w, h, r, f, alpha) => gradRb(x, y, w, h, r, f, alpha),
+  rbCol: (i) => rbCol(i),
+  frost: (x, y, w, h, radius, corner) => collectFrost(x, y, w, h, radius, corner),
+});
+let ngOpenStart = 0;
+
 function draw() {
   D = ImGui.GetBackgroundDrawList();
 
@@ -2109,6 +2215,33 @@ function draw() {
     }
   }
 
+  if (ngActive()) {
+    if (!st.open && st.openA.v <= 0.002) return;
+    const cw = canvas.clientWidth || window.innerWidth || 900;
+    const chh = canvas.clientHeight || window.innerHeight || 640;
+    const base = Math.min(2.2, Math.max(0.5, Math.min(cw / (ng.W + 90), chh / (ng.H + 90)) * 0.78));
+    const now = performance.now();
+    const elapsed = Math.max(0, now - ngOpenStart);
+    const p3 = Math.min(1, elapsed / 300);
+    const p5 = Math.min(1, elapsed / 500);
+    const ex = p3 >= 1 ? 1 : 1 - Math.pow(2, -10 * p3);
+    const circ = Math.sqrt(Math.max(0, 1 - Math.pow(p5 - 1, 2)));
+    const opening = st.open;
+    const hs = opening ? 0.01 + 0.99 * ex : 1;
+    const gs = opening ? 1.08 - 0.08 * circ : 1;
+    const closeA = opening ? 1 : st.openA.v;
+    const openA = opening ? ex * circ : closeA;
+    S = base * (opening ? hs * gs : closeA);
+    const shift = opening ? hs * 18 * (ng.W / 400) * base * (1 - circ) : 0;
+    PX = st.cx - (ng.W / 2) * S;
+    PY = st.cy + shift - (ng.H / 2) * S;
+    ng.setView({ left: 0, top: 0, px: PX, py: PY, s: S, alpha: openA, ready: opening && elapsed >= 500 });
+    if (openA > 0.001) {
+      ng.draw(dtF);
+      flushFrost();
+    }
+    return;
+  }
   flushFrost();
   S = st.S * st.openA.v;
   if (st.openA.v <= 0.002) return;
@@ -2189,6 +2322,7 @@ function frame(now) {
   dtF = dt;
   syncHostState();
   hud.frame(dt);
+  if (ngActive()) ng.tick(dt);
 
   step(st.openA.to(st.open ? 1 : 0), dt);
   if (st.open && st.openA.v > 0.995) st.openA.v = 1;
@@ -2255,9 +2389,9 @@ function frame(now) {
 
   ImGuiImplWeb.BeginRender();
 
-  
-  
-  
+
+
+
   if (!GAME_HOST) {
     try {
       gl.clearColor(0, 0, 0, 0);
@@ -2326,6 +2460,11 @@ function rowAt(gy) {
 }
 
 function hostMouseMove(e) {
+  if (ngActive() && st.open) {
+    const r = canvas.getBoundingClientRect();
+    ng.mouseMove(e.clientX - r.left, e.clientY - r.top);
+    return;
+  }
   const p = toGui(e.clientX, e.clientY);
   st.gx = p.x;
   st.gy = p.y;
@@ -2343,6 +2482,11 @@ function hostMouseMove(e) {
 function hostMouseDown(e) {
   st.mouseDown = true;
   if (!st.open) return;
+  if (ngActive()) {
+    const r = canvas.getBoundingClientRect();
+    ng.mouseDown(e.clientX - r.left, e.clientY - r.top, e.button, Boolean(e.shiftKey));
+    return;
+  }
   const p = toGui(e.clientX, e.clientY);
   st.gx = p.x;
   st.gy = p.y;
@@ -2457,6 +2601,7 @@ function hostMouseDown(e) {
 }
 
 function hostMouseUp() {
+  if (ngActive()) ng.mouseUp();
   st.mouseDown = false;
   st.drag = null;
   for (const r of rows) for (const o of r.vals) o.drag = null;
@@ -2469,6 +2614,14 @@ function hostContextMenu(e) {
 function hostWheel(e) {
   st.wheelDelta = (st.wheelDelta || 0) + (e.deltaY < 0 ? 1 : -1);
   if (!st.open) return;
+  if (ngActive()) {
+    const r = canvas.getBoundingClientRect();
+    const sx = e.clientX - r.left;
+    const sy = e.clientY - r.top;
+    const v = ng.state.view;
+    if (v && sx >= v.px && sx <= v.px + ng.W * v.s && sy >= v.py && sy <= v.py + ng.H * v.s) ng.wheel(e.deltaY > 0 ? 1 : -1);
+    return;
+  }
   const nwx = performance.now();
   if (nwx - st.wl < 50) return;
   st.wl = nwx;
@@ -2529,6 +2682,11 @@ function hostKeyDown(e) {
     return;
   }
   if (!st.open) return;
+  if (ngActive()) {
+    if (ng.key(e)) { e.preventDefault(); return; }
+    if (e.key === "Escape" && !ng.state.edit) { closeHostUi(); e.preventDefault(); return; }
+    return;
+  }
   if (e.key === "Escape" && !st.edit) {
     closeHostUi();
     e.preventDefault();
@@ -2776,6 +2934,7 @@ const hud = createInterface({
   gradOutline: (x, y, w, h, r, th, cols, a) => gradOutline(x, y, w, h, r, th, cols, a),
   ringR: (x, y, w, h, sig, rad, th, c) => RR(x, y, w, h, sig, rad, th, c),
   bloom: (x, y, w, h, sig, rad, c, solid) => bloom(x, y, w, h, sig, rad, c, solid),
+  gradRound: (x, y, w, h, r, ca, cb, a0, a1, rimA) => gradRound(x, y, w, h, r, ca, cb, a0, a1, rimA),
   clip: (x, y, w, h) => CLIP(x, y, w, h),
   unclip: () => UNCLIP(),
   IMGPX, cw: () => (RECT ? RECT.x + RECT.w : canvas.width / dpr), ch: () => (RECT ? RECT.y + RECT.h : canvas.height / dpr),
@@ -2900,6 +3059,7 @@ function applyValues(values) {
 }
 
 window.__riseBridge = {
+  nextgen: ng,
   setOpen(value) {
     value = Boolean(value);
     if (st.open === value) return;
@@ -2916,6 +3076,7 @@ window.__riseBridge = {
     st.openA.ease = value ? EXPO : LINEAR;
 
     if (value) {
+      ngOpenStart = performance.now();
       st.openA.set(0.001);
       last = performance.now();
       st.axT = 255;
@@ -2926,6 +3087,7 @@ window.__riseBridge = {
     } else {
       st.edit = null;
       st.flash = 0;
+      if (ng) ng.close();
     }
 
     rows = listRows();
@@ -2937,7 +3099,7 @@ window.__riseBridge = {
     }
   },
   sync(states, values, open, theme) {
-    
+
     if (typeof open === "boolean") window.__riseBridge.setOpen(open);
     if (Number.isInteger(theme)) window.__riseBridge.setTheme(theme);
     applyStates(states);
@@ -2952,7 +3114,7 @@ window.__riseBridge = {
       : null;
   },
   setSeed(seed, raid) {
-    
+
     SEED = raid && seed != null && seed !== "" ? String(seed) : null;
   },
   setGameScreen(value) {

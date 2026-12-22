@@ -919,6 +919,11 @@
       if (setting.t === 'r' && Array.isArray(value)) setting.v = Number(value[0]) || 0;
       else if (setting.t === 'b') setting.v = value ? 1 : 0;
       else if (setting.t === 'n') setting.v = Number(value) || 0;
+      else if (setting.t === 'e' || setting.t === 'm') {
+        const vals = Array.isArray(setting.vals) ? setting.vals : [];
+        const found = vals.indexOf(String(value));
+        setting.v = found >= 0 ? found : Math.max(0, Math.min(vals.length ? vals.length - 1 : 0, Number(value) || 0));
+      }
       else if (setting.t === 's') setting.v = String(value ?? '');
       else setting.v = value;
 

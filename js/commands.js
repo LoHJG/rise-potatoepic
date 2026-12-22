@@ -12,13 +12,14 @@
   const UNKNOWN = "Unknown command! Try .help if you're lost";
   const BIND_INVALID = 'Invalid module or config';
   const BIND_USAGE = '.bind <list/module/config> (KEY)';
-  const CONFIG_USAGE = 'Usage: .config save/load/list/folder';
-  const CONFIG_ACTIONS = 'Valid actions are save, load, list, and folder';
+  const CONFIG_USAGE = 'Usage: .config save/load/delete/list/folder';
+  const CONFIG_ACTIONS = 'Valid actions are save, load, delete, list, and folder';
   const CONFIG_NOTFOUND = 'Config file not found!';
   const CONFIG_ACCIDENT = 'Accidentally loaded this config? Use .config load latest, to load the most recent autosaved config';
   const CONFIG_SAVED = 'Saved config file!';
   const CONFIG_REMINDER = 'Remember if you want to share this config, use .config folder to open the path!';
   const CONFIG_RESERVED = 'This is a reserved file name.';
+  const CONFIG_DELETED = 'Deleted %s config file!';
   const CONFIG_SELECTLOAD = 'Click on the config you want to load.';
   const CONFIG_FOLDER = 'Opened config folder';
   const INVALID_ARGS = 'Invalid command arguments.';
@@ -32,8 +33,8 @@
   const BIND_META_UNBOUND = 'Currently unbound';
   const BIND_EMPTY_HINT = 'In game, press any key or mouse button to bind, or Escape for NONE';
   const CONFIG_SUBCOMMAND = 'Config subcommand';
-  const CONFIG_SUBCOMMAND_META = '.config save/load/list/folder/create';
-  const CONFIG_SUBCOMMANDS = ['save', 'load', 'list', 'folder', 'create'];
+  const CONFIG_SUBCOMMAND_META = '.config save/load/delete/list/folder/create';
+  const CONFIG_SUBCOMMANDS = ['save', 'load', 'delete', 'list', 'folder', 'create'];
   const BIND_ALIASES = ['bind', 'binds', 'keybind', 'b'];
   const CONFIG_ALIASES = ['config', 'configs', 'cfg', 'settings', 'c'];
 
@@ -700,6 +701,30 @@
     return applyConfig(config);
   }
 
+  function deleteConfigNamed(name) {
+    const configs = readConfigs();
+
+    if (!Object.prototype.hasOwnProperty.call(configs, name)) {
+      return false;
+    }
+
+    delete configs[name];
+    writeConfigs(configs);
+
+    try {
+      const binds = readConfigBinds();
+
+      if (Object.prototype.hasOwnProperty.call(binds, name)) {
+        delete binds[name];
+        saveConfigBinds(binds);
+      }
+    } catch {
+
+    }
+
+    return true;
+  }
+
   function bindModuleAliases(mod) {
     const list = [];
 
@@ -1054,6 +1079,21 @@
         if (saveConfigNamed(name)) {
           emit(out, tr('command.config.saved', CONFIG_SAVED));
           emit(out, tr('command.config.reminder', CONFIG_REMINDER));
+        }
+
+        return;
+      }
+
+      if (action === 'delete' || action === 'del' || action === 'remove') {
+        if (name.toLowerCase() === 'latest') {
+          emit(out, tr('command.config.reserved', CONFIG_RESERVED));
+          return;
+        }
+
+        if (deleteConfigNamed(name)) {
+          emit(out, trf('command.config.deleted', CONFIG_DELETED, name));
+        } else {
+          emit(out, tr('command.config.notfound', CONFIG_NOTFOUND));
         }
 
         return;
@@ -4228,6 +4268,7 @@
   window.__riseCommands = {
     saveModuleBind,
     loadConfig: (name) => loadConfigNamed(name),
+    deleteConfig: (name) => deleteConfigNamed(name),
     run: (line, chatInput) => dispatch(line, chatInput === undefined ? false : chatInput),
     commands: COMMANDS.map((command) => command.name)
   };

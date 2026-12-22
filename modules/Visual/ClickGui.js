@@ -11,7 +11,15 @@ register({
   nm:{l:"clickgui",ls:"click gui",n:"ClickGui",ns:"Click Gui"},
   alias:["Click GUI","Gui","Menu"],
   disp:"",
-  settings:[],
+  settings:[
+    {
+      t:"e",
+      n:"Mode",
+      d:"The ClickGUI design.",
+      v:0,
+      vals:["Modern","NextGen"]
+    }
+  ],
   key:"ShiftRight",
   renderOrder:0,
   onRender:drawClickGui,
