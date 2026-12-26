@@ -78,6 +78,7 @@
         "modules/Player/CreativeInv.js",
         "modules/Misc/TEST.js",
         "modules/Misc/PossessedAI.js",
+        "modules/Misc/RankUp.js",
         "modules/Misc/CookieLogin.js",
         "js/main.js",
         "js/resourcepacks.js",
@@ -134,7 +135,8 @@
         "modules/Player/GodMode.js",
         "modules/Player/CreativeInv.js",
         "modules/Misc/TEST.js",
-        "modules/Misc/PossessedAI.js"
+        "modules/Misc/PossessedAI.js",
+        "modules/Misc/RankUp.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

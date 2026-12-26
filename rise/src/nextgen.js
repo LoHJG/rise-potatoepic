@@ -140,7 +140,7 @@ const MG7 = {
   "Terrain Speed": "EE0C", "Timer": "F549", "Totem Pop Size": "F9C7", "Tracers": "FD36",
   "Translator": "EBBE", "Trigger Bot": "EB35", "Twerk": "EFE9", "Velocity": "F3A4",
   "Voice Chat": "EAF0", "W-Tap": "EC66", "Wall Climb": "EFE2", "X-Ray": "FB78",
-  "Zoom": "FB78"
+  "Zoom": "FB78", "Rank UP": "EFEE"
 };
 
   const G7 = { module: "R7Module", icon4: "R7Icon4", icons: "R7Icons" };
