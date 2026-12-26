@@ -4,10 +4,21 @@ export function createNextGen(H) {
   const { R, RS, CLIP, UNCLIP, circle, line, getRow, pushValue } = H;
   let XF = 1;
   let OP = 1;
-  let FX = 0;
   const C = (r, g, b, a) => H.C(r, g, b, (a === undefined ? 1 : a) * XF * OP);
   const bloom = (x, y, w, h, sig, rad, color) => {
-    if (FX > 0.5) H.bloom(x, y, w, h, sig, rad, color);
+    if (!(w > 0.5 && h > 0.5)) return;
+
+    const view = S.view;
+    const rawBase = view && Number.isFinite(Number(view.base))
+      ? Number(view.base)
+      : view && Number.isFinite(Number(view.s))
+        ? Number(view.s)
+        : 1;
+    const base = rawBase > 0.001 ? rawBase : 1;
+    const step = 32;
+    const keyW = Math.max(2, Math.round((w * base) / step) * step);
+    const keyH = Math.max(2, Math.round((h * base) / step) * step);
+    H.bloom(x, y, w, h, sig, rad, color, keyW, keyH);
   };
   const FT = H.fonts;
 
@@ -205,7 +216,7 @@ const MG7 = {
     cat: null,
     query: "",
     searching: false,
-    expanded: new Set(["Kill Aura"]),
+    expanded: new Set(),
     on: new Map(),
     keyColor: null,
     themeName: "Blend",
@@ -632,7 +643,7 @@ const MG7 = {
 
   function panel() {
     const v = S.view;
-    if (FX > 0.5 && v && v.s > 0.001 && OP > 0.12 && typeof H.frost === "function") {
+    if (v && v.s > 0.001 && typeof H.frost === "function") {
       H.frost(v.px, v.py, W * v.s, Hh * v.s, Math.max(6, 12 * v.s), ROUND_PANEL * v.s);
     }
     bloom(0, 0, W, Hh, u(14), ROUND_PANEL, C(0, 0, 0, 0.745));
@@ -1482,7 +1493,6 @@ const MG7 = {
     S.now = now;
     const view = S.view;
     OP = view && Number.isFinite(Number(view.alpha)) ? Math.max(0, Math.min(1, Number(view.alpha))) : 1;
-    FX = view && view.ready === false ? 0 : 1;
     if (OP <= 0.001) return;
     if (S.cat && !S.tags.size) {
       const hit = TAGS.find((t) => t[0] === String(S.cat).toUpperCase());

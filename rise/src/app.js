@@ -1059,11 +1059,25 @@ function gradRound(x, y, w, h, r, ca, cb, a0, a1, rimA) {
   }
   D.AddImage(e.t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), 0xffffffff);
 }
-function bloom(x, y, w, h, sig, rad, color) {
+function bloom(x, y, w, h, sig, rad, color, keyW, keyH) {
   const wc = L(w), hc = L(h);
   if (wc <= 0.5 || hc <= 0.5) return;
-  const e = bloomTex(wc, hc, sig, L(rad));
-  D.AddImage(e.t, new ImVec2(X(x) - e.m, Y(y) - e.m), new ImVec2(X(x) + wc + e.m, Y(y) + hc + e.m), new ImVec2(0, 0), new ImVec2(1, 1), color);
+  let e = null;
+  let mx = 0;
+  let my = 0;
+
+  if (Number.isFinite(keyW) && Number.isFinite(keyH) && keyW >= 2 && keyH >= 2) {
+    const refScale = w > 0.5 ? keyW / w : 1;
+    e = bloomTex(keyW, keyH, sig, rad * refScale);
+    mx = e.m * wc / keyW;
+    my = e.m * hc / keyH;
+  } else {
+    e = bloomTex(wc, hc, sig, L(rad));
+    mx = e.m;
+    my = e.m;
+  }
+
+  D.AddImage(e.t, new ImVec2(X(x) - mx, Y(y) - my), new ImVec2(X(x) + wc + mx, Y(y) + hc + my), new ImVec2(0, 0), new ImVec2(1, 1), color);
 }
 const IMGPX = (t, x, y, w, h, u0, v0, u1, v1, c = 0xffffffff) => D.AddImage(t, new ImVec2(x, y), new ImVec2(x + w, y + h), new ImVec2(u0, v0), new ImVec2(u1, v1), c);
 const IMGR = (t, x, y, w, h, c, r, f) => D.AddImageRounded(t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), c, L(r), f);
@@ -2216,7 +2230,10 @@ function draw() {
   }
 
   if (ngActive()) {
-    if (!st.open && st.openA.v <= 0.002) return;
+    if (!st.open && st.openA.v <= 0.002) {
+      flushFrost();
+      return;
+    }
     const cw = canvas.clientWidth || window.innerWidth || 900;
     const chh = canvas.clientHeight || window.innerHeight || 640;
     const base = Math.min(2.2, Math.max(0.5, Math.min(cw / (ng.W + 90), chh / (ng.H + 90)) * 0.78));
@@ -2235,11 +2252,11 @@ function draw() {
     const shift = opening ? hs * 18 * (ng.W / 400) * base * (1 - circ) : 0;
     PX = st.cx - (ng.W / 2) * S;
     PY = st.cy + shift - (ng.H / 2) * S;
-    ng.setView({ left: 0, top: 0, px: PX, py: PY, s: S, alpha: openA, ready: opening && elapsed >= 500 });
+    ng.setView({ left: 0, top: 0, px: PX, py: PY, s: S, alpha: openA, base });
     if (openA > 0.001) {
       ng.draw(dtF);
-      flushFrost();
     }
+    flushFrost();
     return;
   }
   flushFrost();
@@ -2933,7 +2950,7 @@ const hud = createInterface({
   gradR: (x, y, w, h, cols, r, f, a) => gradRect(x, y, w, h, cols, r, f, a),
   gradOutline: (x, y, w, h, r, th, cols, a) => gradOutline(x, y, w, h, r, th, cols, a),
   ringR: (x, y, w, h, sig, rad, th, c) => RR(x, y, w, h, sig, rad, th, c),
-  bloom: (x, y, w, h, sig, rad, c, solid) => bloom(x, y, w, h, sig, rad, c, solid),
+  bloom: (x, y, w, h, sig, rad, c, keyW, keyH) => bloom(x, y, w, h, sig, rad, c, keyW, keyH),
   gradRound: (x, y, w, h, r, ca, cb, a0, a1, rimA) => gradRound(x, y, w, h, r, ca, cb, a0, a1, rimA),
   clip: (x, y, w, h) => CLIP(x, y, w, h),
   unclip: () => UNCLIP(),
