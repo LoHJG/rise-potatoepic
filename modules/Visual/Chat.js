@@ -8,7 +8,62 @@
   const SEND_INTERVAL_MS = 120;
   const MAX_LINES = 120;
 
+  function installBaseRunCommandCapture() {
+    if (window.__riseRunCommandCaptureInstalled) {
+      return;
+    }
+
+    window.__riseRunCommandCaptureInstalled = true;
+
+    try {
+      const proto = Node.prototype;
+      const originalAppend = proto.appendChild;
+
+      if (typeof originalAppend !== 'function' || originalAppend.__riseCapture) {
+        return;
+      }
+
+      function captureAppend(node) {
+        let injected = false;
+
+        try {
+          if (
+            node &&
+            node.tagName === 'SCRIPT' &&
+            !node.src &&
+            typeof node.text === 'string' &&
+            !window.__riseBaseRunCommand &&
+            /\bfunction runCommand\s*\(/.test(node.text)
+          ) {
+            node.text += '\n;try{window.__riseBaseRunCommand=runCommand;}catch(e){}';
+            injected = true;
+          }
+        } catch {
+
+        }
+
+        const result = originalAppend.apply(this, arguments);
+
+        if (injected) {
+          try {
+            proto.appendChild = originalAppend;
+          } catch {
+
+          }
+        }
+
+        return result;
+      }
+
+      captureAppend.__riseCapture = true;
+      proto.appendChild = captureAppend;
+    } catch {
+
+    }
+  }
+
   if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith(GAME_PREFIX)) {
+    installBaseRunCommandCapture();
     bootGame();
 
     return;
@@ -241,177 +296,21 @@
       return enabled;
     }
 
-    function tidyCommand(text) {
-      const value = String(text || '');
+    function runOriginalSlashCommand(game, raw, fallback) {
+      const message = String(raw || '').trim();
 
-      if (!value.startsWith('/')) {
-        return value;
-      }
-
-      let out = '';
-      let quote = null;
-
-      for (const ch of value.trim()) {
-        if (quote) {
-          out += ch;
-
-          if (ch === quote) {
-            quote = null;
-          }
-        } else if (ch === '"' || ch === "'") {
-          quote = ch;
-          out += ch;
-        } else if (/\s/.test(ch)) {
-          if (!out.endsWith(' ')) {
-            out += ' ';
-          }
-        } else {
-          out += ch;
-        }
-      }
-
-      return out.trim();
-    }
-
-    function runSpecialBaseCommand(game, message) {
-      const parts = message.slice(1).split(/\s+/);
-      const name = parts[0] || '';
-      const args = parts.slice(1);
-      const ui = game && game.ui;
-      const player = game && game.player;
-      const say = (text, color) => {
-        if (ui && typeof ui.message === 'function') {
-          ui.message(text, color || '#AAAAAA');
-        }
-      };
-      const fail = (text) => say(text, '#FF5555');
-
-      if (!ui || !game) {
-        return true;
-      }
-
-      if (!game.cheats && !['help', 'seed', 'me', 'msg', 'tell', 'w', 'list', 'trigger'].includes(name)) {
-        fail('未知或不完整的命令，错误见下\n…/' + name + '<--[此处]');
-        return true;
-      }
-
-      if (name === 'tpdim' || name === 'dimension') {
-        const target = {
-          overworld: 'overworld',
-          nether: 'nether',
-          the_nether: 'nether',
-          end: 'end',
-          the_end: 'end'
-        }[(args[0] || '').replace('minecraft:', '')];
-
-        if (!target) {
-          fail('用法: /tpdim overworld|nether|end');
-        } else if (target === game.dim) {
-          fail('你已经在这个维度了');
-        } else if (target === 'end') {
-          game.enterEndPortal();
-        } else if (target === 'nether' || game.dim === 'nether') {
-          game.useNetherPortal();
-        } else {
-          game.leaveEnd();
-        }
-
-        return true;
-      }
-
-      if (name === 'locate') {
-        const query = (args[0] === 'structure' ? args[1] : args[0]) || '';
-
-        if (query.includes('stronghold')) {
-          const hit = game.nearestStronghold();
-
-          if (!hit) {
-            fail('该维度没有要塞');
-          } else {
-            say('最近的要塞位于 [' + hit.x + ', ~, ' + hit.z + ']（距离 ' + Math.round(Math.hypot(hit.x - player.pos[0], hit.z - player.pos[2])) + ' 格）', '#55FF55');
-          }
-        } else if (query.includes('fortress') && !game.world.gen2) {
-          if (game.dim !== 'nether') {
-            fail('下界要塞只存在于下界');
-          } else {
-            const hit = game.world.nearestFortress(player.pos[0], player.pos[2]);
-
-            if (!hit) {
-              fail('附近没有下界要塞');
-            } else {
-              say('最近的下界要塞位于 [' + hit.x + ', ' + hit.y + ', ' + hit.z + ']（距离 ' + Math.round(Math.hypot(hit.x - player.pos[0], hit.z - player.pos[2])) + ' 格）', '#55FF55');
-            }
-          }
-        } else if (query && game.world.gen2 && game.genPool) {
-          const target = query.replace('minecraft:', '');
-          say('正在查找 ' + target + ' ...');
-
-          game.genPool.request({
-            type: 'locate',
-            name: target,
-            cx: Math.floor(player.pos[0]) >> 4,
-            cz: Math.floor(player.pos[2]) >> 4,
-            dim: game.dim
-          }, (result) => {
-            if (result && result.r) {
-              game.lastLocate = result.r;
-              say('最近的 ' + result.r.name + ' 位于 [' + result.r.x + ', ~, ' + result.r.z + ']（距离 ' + Math.round(result.r.d) + ' 格）', '#55FF55');
-            } else {
-              say('附近找不到 ' + target, '#FF5555');
-            }
-          });
-        } else {
-          fail('用法: /locate stronghold|fortress|village|bastion_remnant|...');
-        }
-
-        return true;
-      }
-
-      return false;
-    }
-
-    function runBaseSlashCommand(game, raw) {
-      const message = tidyCommand(raw);
-
-      if (!message.startsWith('/')) {
+      if (!message) {
         return;
       }
 
-      try {
-        if (game && game.net && typeof game.net.chat === 'function') {
-          game.net.chat(message);
-          return;
-        }
+      const base = window.__riseBaseRunCommand;
 
-        let exec = window.cmdExec;
-
-        if (typeof exec !== 'function') {
-          try {
-            exec = typeof cmdExec !== 'undefined' ? cmdExec : null;
-          } catch {
-            exec = null;
-          }
-        }
-
-        if (typeof exec === 'function' && !/^\/(locate|tpdim|dimension)\b/.test(message)) {
-          exec(game, message);
-          return;
-        }
-
-        if (runSpecialBaseCommand(game, message)) {
-          return;
-        }
-
-        if (typeof exec === 'function') {
-          exec(game, message);
-        }
-      } catch (error) {
-        try {
-          game.ui?.message?.('命令出错: ' + (error && error.message || error), '#FF5555');
-        } catch {
-
-        }
+      if (typeof base === 'function') {
+        base.call(window, game, message);
+        return;
       }
+
+      return fallback.apply(window, [game, message]);
     }
 
     function restoreSlashPatch() {
@@ -461,8 +360,7 @@
           const message = String(text || '').trim();
 
           if (message.startsWith('/')) {
-            runBaseSlashCommand(game, message);
-            return;
+            return runOriginalSlashCommand(game, message, original);
           }
         }
 
