@@ -443,9 +443,11 @@
     return String(raw).replace(/\u00a7./g, '').slice(0, 64);
   }
 
+  const INITIAL_SKIN = 'p:penguin';
+
   function targetSkin(actor) {
     const entity = actor?._entity;
-    if (!entity) return '';
+    if (!entity) return INITIAL_SKIN;
 
     const own = entity.look?.skin || entity.skinId || (typeof entity.skin === 'string' ? entity.skin : null);
     if (own) return String(own);
@@ -454,7 +456,21 @@
       return 'p:scarecrow';
     }
 
-    return '';
+    return INITIAL_SKIN;
+  }
+
+  function selfSkin(game) {
+    try {
+      const skins = portraitSkins();
+      if (skins && typeof skins.mine === 'function') {
+        const mine = skins.mine(game);
+        if (mine && mine.skin) return String(mine.skin);
+      }
+    } catch {
+
+    }
+
+    return targetSkin({ _entity: game && game.player }) || INITIAL_SKIN;
   }
 
   function ensureHudHead(skin) {
@@ -474,33 +490,64 @@
       }
     }
 
-    if (!skin || hudHeadCache.has(skin) || hudHeadLoading.has(skin) || typeof skins?.load !== 'function') {
-      return;
+    function paint(key, source) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 8;
+        canvas.height = 8;
+        const context = canvas.getContext('2d');
+        if (!context) return;
+        context.imageSmoothingEnabled = false;
+        context.drawImage(source, 8, 8, 8, 8, 0, 0, 8, 8);
+        hudHeadCache.set(key, canvas.toDataURL('image/png'));
+        const hatCanvas = document.createElement('canvas');
+        hatCanvas.width = 8;
+        hatCanvas.height = 8;
+        const hatContext = hatCanvas.getContext('2d');
+        if (!hatContext) return;
+        hatContext.imageSmoothingEnabled = false;
+        hatContext.drawImage(source, 40, 8, 8, 8, 0, 0, 8, 8);
+        hudHatCache.set(key, hatCanvas.toDataURL('image/png'));
+      } catch {
+
+      }
     }
 
-    hudHeadLoading.add(skin);
+    function load(key) {
+      if (!key || hudHeadCache.has(key) || hudHeadLoading.has(key) || typeof skins?.load !== 'function') {
+        return Promise.resolve();
+      }
 
-    Promise.resolve(skins.load(skin)).then((source) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 8;
-      canvas.height = 8;
-      const context = canvas.getContext('2d');
-      if (!context) return;
-      context.imageSmoothingEnabled = false;
-      context.drawImage(source, 8, 8, 8, 8, 0, 0, 8, 8);
-      hudHeadCache.set(skin, canvas.toDataURL('image/png'));
-      const hatCanvas = document.createElement('canvas');
-      hatCanvas.width = 8;
-      hatCanvas.height = 8;
-      const hatContext = hatCanvas.getContext('2d');
-      if (!hatContext) return;
-      hatContext.imageSmoothingEnabled = false;
-      hatContext.drawImage(source, 40, 8, 8, 8, 0, 0, 8, 8);
-      hudHatCache.set(skin, hatCanvas.toDataURL('image/png'));
-    }).catch(() => {
+      hudHeadLoading.add(key);
 
-    }).finally(() => {
-      hudHeadLoading.delete(skin);
+      return Promise.resolve(skins.load(key)).then((source) => {
+        paint(key, source);
+      }).catch(() => {
+
+      }).finally(() => {
+        hudHeadLoading.delete(key);
+      });
+    }
+
+    const wanted = String(skin || INITIAL_SKIN);
+
+    return load(wanted).then(() => {
+      if (hudHeadCache.has(wanted) || wanted === INITIAL_SKIN) {
+        return;
+      }
+
+      return load(INITIAL_SKIN).then(() => {
+        const face = hudHeadCache.get(INITIAL_SKIN);
+        const hat = hudHatCache.get(INITIAL_SKIN);
+
+        if (face) {
+          hudHeadCache.set(wanted, face);
+        }
+
+        if (hat) {
+          hudHatCache.set(wanted, hat);
+        }
+      });
     });
   }
 
@@ -551,7 +598,14 @@
     const skins = portraitSkins();
     const player = (typeof Player === 'function' && e instanceof Player) || e.type === 'player';
     const dummy = e.xzDummy && g.world?.xzRange;
-    const appearance = dummy ? { look: { skin: 'p:scarecrow', slim: false } } : e;
+    let appearance = e;
+
+    if (dummy) {
+      appearance = { look: { skin: 'p:scarecrow', slim: false } };
+    } else if (player && e !== g.player && !(e.look && e.look.skin)) {
+      appearance = { look: { skin: INITIAL_SKIN, slim: false } };
+    }
+
     const usePlayerSkin = (player || dummy) && !!skins;
     if (!usePlayerSkin && e.vm && typeof e.drawVM === 'function') {
       return { model: e.type, skin: null, player: false, vm: true };
@@ -1332,6 +1386,43 @@
         selfName = String(game.playerName || (game.settings && game.settings.netName) || 'Player');
       }
 
+      const skin = selfSkin(game);
+      const headKey = skin || INITIAL_SKIN;
+      const targetId = 'self';
+      ensureHudHead(skin);
+      const head = hudHeadCache.get(headKey) || hudHeadCache.get(skin) || null;
+      let sendHead = null;
+
+      if (head && (headKey !== lastHudHeadKey || targetId !== lastHudHeadTargetId || now - lastHudHeadSentAt > 2000)) {
+        sendHead = head;
+        lastHudHeadKey = headKey;
+        lastHudHeadTargetId = targetId;
+        lastHudHeadSentAt = now;
+      }
+
+      const hat = hudHatCache.get(headKey) || hudHatCache.get(skin) || null;
+      let sendHat = null;
+
+      if (hat && (headKey !== lastHudHatKey || targetId !== lastHudHatTargetId || now - lastHudHatSentAt > 2000)) {
+        sendHat = hat;
+        lastHudHatKey = headKey;
+        lastHudHatTargetId = targetId;
+        lastHudHatSentAt = now;
+      }
+
+      if (portraitEnsure()) {
+        portraitRender(game, player, now);
+      }
+
+      let sendPortrait = null;
+
+      if (portraitUrl && (portraitUrl !== lastPortraitSent || targetId !== lastPortraitTargetId || now - lastPortraitSentAt > 2000)) {
+        sendPortrait = portraitUrl;
+        lastPortraitSent = portraitUrl;
+        lastPortraitTargetId = targetId;
+        lastPortraitSentAt = now;
+      }
+
       const health = Number(player.health) || 0;
       const maxHealth = Number(player.maxHealth) || 20;
       const preview = {
@@ -1339,7 +1430,7 @@
         preview: true,
         at: now,
         distance: 0,
-        portrait: null,
+        portrait: sendPortrait,
         id: 'self',
         name: selfName,
         health,
@@ -1349,9 +1440,9 @@
         absorption: Number(player.absorption) || 0,
         hurtTime: 0,
         hurtD6: 0,
-        headKey: 'self',
-        head: null,
-        hat: null,
+        headKey,
+        head: sendHead,
+        hat: sendHat,
         status: 'Winning'
       };
 
