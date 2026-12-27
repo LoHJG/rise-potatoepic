@@ -23,6 +23,17 @@
     return null;
   }
 
+  function setting(module, name, fallback) {
+    const entry = module.settings.find((value) => value.n === name);
+    return entry ? entry.v : fallback;
+  }
+
+  function modeName(module) {
+    const entry = module.settings.find((value) => value.n === 'Mode');
+    const index = Number(setting(module, 'Mode', 0)) || 0;
+    return entry && Array.isArray(entry.vals) && entry.vals[index] ? String(entry.vals[index]) : 'Vanilla';
+  }
+
   function syncConfig() {
     const module = getMod('Inf Ammo');
 
@@ -35,7 +46,8 @@
       channel: CHANNEL,
       type: 'config',
       module: 'infammo',
-      enabled: Boolean(module.on)
+      enabled: Boolean(module.on),
+      mode: modeName(module)
     };
     const key = JSON.stringify(config);
 
@@ -60,11 +72,14 @@
     desc: 'Infinite magazine and reserve ammunition.',
     cat: 'Combat',
     nm: { l: 'infammo', ls: 'inf ammo', n: 'InfAmmo', ns: 'Inf Ammo' },
-    disp: '',
-    settings: [],
+    disp: 'Mode',
+    settings: [
+      { t: 'e', n: 'Mode', d: 'Select the infinite ammo mode.', v: 0, vals: ['Vanilla', 'NoPacket'] }
+    ],
     onRender: syncConfig,
     onEnable() {
       lastSentAt = 0;
+      lastSentKey = '';
       syncConfig();
     }
   });
@@ -93,9 +108,141 @@
 
   function installGame(bridge) {
     let enabled = false;
+    let mode = 'Vanilla';
     let setRoundsWrapped = false;
     let ammoCountWrapped = false;
     let takeAmmoWrapped = false;
+
+    function isWireType(value) {
+      return typeof value === 'string' && value.length === 3;
+    }
+
+    function isFirePacket(object) {
+      if (!object || typeof object !== 'object' || Array.isArray(object)) {
+        return false;
+      }
+
+      if (Object.prototype.hasOwnProperty.call(object, 't') && typeof object.t === 'string') {
+        return object.t === 'f';
+      }
+
+      const keys = Object.keys(object);
+
+      if (!keys.length) {
+        return false;
+      }
+
+      const values = keys.map((key) => object[key]);
+      const stringValue = values.some((value) => isWireType(value));
+      const numberValue = values.some((value) => typeof value === 'number' && Number.isFinite(value));
+
+      if (keys.length === 2) {
+        return stringValue && numberValue;
+      }
+
+      if (keys.length !== 3 || !stringValue || !numberValue) {
+        return false;
+      }
+
+      const shot = values.find((value) => value && typeof value === 'object' && !Array.isArray(value));
+
+      if (!shot) {
+        return false;
+      }
+
+      const shotValues = Object.values(shot);
+      const numeric = (value) => typeof value === 'number' && Number.isFinite(value);
+      const vector = (value) => Array.isArray(value) && value.length === 3 && value.every(numeric);
+      const hasOrigin = shotValues.some(vector);
+      const hasDirs = shotValues.some((value) => Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every(vector));
+      const numericCount = shotValues.filter(numeric).length;
+
+      return hasOrigin && hasDirs && numericCount >= 3;
+    }
+
+    function containsFirePacket(value, depth) {
+      if (!value || depth > 4) {
+        return false;
+      }
+
+      if (typeof value === 'string') {
+        let parsed;
+
+        try {
+          parsed = JSON.parse(value);
+        } catch {
+          return false;
+        }
+
+        return containsFirePacket(parsed, depth + 1);
+      }
+
+      if (Array.isArray(value)) {
+        for (const entry of value) {
+          if (containsFirePacket(entry, depth + 1)) {
+            return true;
+          }
+        }
+
+        return false;
+      }
+
+      if (typeof value !== 'object') {
+        return false;
+      }
+
+      if (isFirePacket(value)) {
+        return true;
+      }
+
+      for (const entry of Object.values(value)) {
+        if (entry && typeof entry === 'object' && containsFirePacket(entry, depth + 1)) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    function isFireSend(data) {
+      if (typeof data !== 'string') {
+        return false;
+      }
+
+      let parsed;
+
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        return false;
+      }
+
+      return containsFirePacket(parsed, 0);
+    }
+
+    function wrapSendTarget(proto, marker, label) {
+      if (!proto || typeof proto.send !== 'function' || proto.send[marker]) {
+        return;
+      }
+
+      const nativeSend = proto.send;
+      const wrapped = function riseInfAmmoNoPacketSend(data) {
+        if (enabled && mode === 'NoPacket' && isFireSend(data)) {
+          return undefined;
+        }
+
+        return nativeSend.apply(this, arguments);
+      };
+
+      Object.defineProperty(wrapped, marker, { value: true });
+      Object.defineProperty(wrapped, '__riseInfAmmoLabel', { value: label });
+      proto.send = wrapped;
+    }
+
+    function installPacketFilter() {
+      wrapSendTarget(window.WebSocket && window.WebSocket.prototype, '__riseInfAmmoWsFilter', 'WebSocket');
+      wrapSendTarget(window.RTCDataChannel && window.RTCDataChannel.prototype, '__riseInfAmmoRtcFilter', 'RTCDataChannel');
+    }
 
     function installWrappers() {
       const xz = window.XZ;
@@ -151,6 +298,7 @@
     }
 
     installWrappers();
+    installPacketFilter();
 
     bridge.onConfig(CHANNEL, (data) => {
       if (data.type !== 'config' || data.module !== 'infammo') {
@@ -158,7 +306,9 @@
       }
 
       enabled = Boolean(data.enabled);
+      mode = data.mode === 'NoPacket' ? 'NoPacket' : 'Vanilla';
       installWrappers();
+      installPacketFilter();
     });
 
     bridge.onBeforePlayerUpdate(() => {
@@ -175,6 +325,9 @@
       }
     }, 15);
 
-    setInterval(installWrappers, 500);
+    setInterval(() => {
+      installWrappers();
+      installPacketFilter();
+    }, 500);
   }
 })();

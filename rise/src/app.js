@@ -1081,6 +1081,43 @@ function bloom(x, y, w, h, sig, rad, color, keyW, keyH) {
 }
 const IMGPX = (t, x, y, w, h, u0, v0, u1, v1, c = 0xffffffff) => D.AddImage(t, new ImVec2(x, y), new ImVec2(x + w, y + h), new ImVec2(u0, v0), new ImVec2(u1, v1), c);
 const IMGR = (t, x, y, w, h, c, r, f) => D.AddImageRounded(t, new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), new ImVec2(0, 0), new ImVec2(1, 1), c, L(r), f);
+const AVATAR_TEX = new Map();
+function avatarTexture(url) {
+  const key = typeof url === "string" ? url : "";
+  if (!key) return null;
+  let entry = AVATAR_TEX.get(key);
+  if (!entry) {
+    entry = { id: null, img: new Image() };
+    try {
+      entry.img.crossOrigin = "anonymous";
+      entry.img.referrerPolicy = "no-referrer";
+    } catch {
+
+    }
+    entry.img.onload = () => {
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = 128;
+        cv.height = 128;
+        const ctx = cv.getContext("2d");
+        if (!ctx) return;
+        const iw = entry.img.naturalWidth || entry.img.width || 128;
+        const ih = entry.img.naturalHeight || entry.img.height || 128;
+        const size = Math.min(iw, ih);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(entry.img, (iw - size) / 2, (ih - size) / 2, size, size, 0, 0, 128, 128);
+        entry.id = tex(cv, false);
+      } catch {
+
+      }
+    };
+    entry.img.src = key;
+    if (AVATAR_TEX.size > 16) releaseTexMap(AVATAR_TEX, "id");
+    AVATAR_TEX.set(key, entry);
+  }
+  return entry.id;
+}
 const CLIP = (x, y, w, h) => D.PushClipRect(new ImVec2(X(x), Y(y)), new ImVec2(X(x + w), Y(y + h)), true);
 const UNCLIP = () => D.PopClipRect();
 
@@ -2196,6 +2233,8 @@ const ng = createNextGen({
   gradHalo: (cols, x, y, w, h, r, f, alpha, dir) => gradHalo(cols, x, y, w, h, r, f, alpha, dir),
   gradRb: (x, y, w, h, r, f, alpha) => gradRb(x, y, w, h, r, f, alpha),
   rbCol: (i) => rbCol(i),
+  imgR: (t, x, y, w, h, c, r, f) => IMGR(t, x, y, w, h, c, r, f),
+  avatarTex: (url) => avatarTexture(url),
   frost: (x, y, w, h, radius, corner) => collectFrost(x, y, w, h, radius, corner),
 });
 let ngOpenStart = 0;

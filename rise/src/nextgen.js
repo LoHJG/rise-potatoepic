@@ -344,6 +344,22 @@ const MG7 = {
     }
     return { name, version };
   })();
+  const AVATAR_FALLBACK = "https://i0.hdslb.com/bfs/face/member/noface.jpg";
+  function profileAvatarUrl() {
+    try {
+      if (typeof Account !== "undefined" && Account && Account.loggedIn && Account.data) {
+        let url = String(Account.data.avatar || "").trim();
+        if (url) {
+          if (url.startsWith("//")) url = "https:" + url;
+          else if (url.startsWith("http://")) url = "https://" + url.slice(7);
+          return url;
+        }
+      }
+    } catch {
+
+    }
+    return AVATAR_FALLBACK;
+  }
 
 
 
@@ -707,8 +723,17 @@ const MG7 = {
     const ax = SIDE_X + u(10.5);
     const ay = u(267.5);
     circle(ax + av / 2, ay + av / 2, av / 2, C(29, 33, 42, 1), 28);
+    const avatarUrl = profileAvatarUrl();
+    let avatarTex = H.avatarTex ? H.avatarTex(avatarUrl) : null;
+    if (!avatarTex && avatarUrl !== AVATAR_FALLBACK && H.avatarTex) {
+      avatarTex = H.avatarTex(AVATAR_FALLBACK);
+    }
+    if (avatarTex && H.imgR) {
+      H.imgR(avatarTex, ax, ay, av, av, C(255, 255, 255, 1), av / 2, 0);
+    } else {
+      TC(String(PROFILE.name[0]).toUpperCase(), ax + av / 2, ay + u(4.7), 6, C(255, 255, 255, 0.95), FT.B);
+    }
     rim(ax, ay, av, av, av / 2, 0.12);
-    TC(String(PROFILE.name[0]).toUpperCase(), ax + av / 2, ay + u(4.7), 6, C(255, 255, 255, 0.95), FT.B);
     TR(PROFILE.name, ax + av + u(4.5), ay + u(2.6), 6, C(255, 255, 255, 0.95), FT.M);
     TR(PROFILE.version, ax + av + u(4.5), ay + u(10), 5, C(255, 255, 255, 0.39), FT.M);
   }
