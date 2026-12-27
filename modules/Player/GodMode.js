@@ -353,6 +353,16 @@
         return Reflect.apply(original, this, args);
       };
 
+      try {
+        Object.defineProperty(wrapper, '__riseGodModeDamage', { value: true });
+
+        if (typeof window.__riseNativeSource === 'function') {
+          window.__riseNativeSource(wrapper, original);
+        }
+      } catch {
+
+      }
+
       Object.defineProperty(player, key, before
         ? { ...before, value: wrapper }
         : { value: wrapper, writable: true, configurable: true });
@@ -381,11 +391,7 @@
         Number.isFinite(player.health)
       );
 
-      if (hook) {
-        if (shouldProtect && hook.game === game && hook.player === player) {
-          return;
-        }
-
+      if (hook && (hook.game !== game || hook.player !== player)) {
         const old = hook;
         hook = null;
 
@@ -398,25 +404,11 @@
         }
       }
 
-      if (!shouldProtect) {
-        return;
-      }
+      if (!hook && game && player) {
+        const cleanup = [];
 
-      const cleanup = [];
-
-      try {
-        const undo = protectHealth(game, player);
-
-        if (undo) {
-          cleanup.push(undo);
-        }
-      } catch {
-
-      }
-
-      for (const name of ['hurt', 'takeDamage']) {
         try {
-          const undo = protectDamage(game, player, name);
+          const undo = protectHealth(game, player);
 
           if (undo) {
             cleanup.push(undo);
@@ -424,10 +416,26 @@
         } catch {
 
         }
+
+        for (const name of ['hurt', 'takeDamage']) {
+          try {
+            const undo = protectDamage(game, player, name);
+
+            if (undo) {
+              cleanup.push(undo);
+            }
+          } catch {
+
+          }
+        }
+
+        if (cleanup.length) {
+          hook = { game, player, cleanup };
+        }
       }
 
-      if (cleanup.length) {
-        hook = { game, player, cleanup };
+      if (!shouldProtect || !hook) {
+        return;
       }
 
       try {
@@ -441,7 +449,6 @@
       }
     }
 
-
     bridge.onConfig(CHANNEL, (data) => {
       if (data.type !== 'config' || data.module !== 'godmode') {
         return;
@@ -454,6 +461,6 @@
 
     setInterval(() => {
       reconcile(window.game);
-    }, 500);
+    }, 250);
   }
 })();

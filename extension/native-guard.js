@@ -7,8 +7,41 @@
 
   const nativeToString = Function.prototype.toString;
   const nativeOwnNames = Object.getOwnPropertyNames;
+  const nativeSources = new WeakMap();
+
+  function registerNativeSource(wrapper, original) {
+    try {
+      if (typeof wrapper !== 'function' || typeof original !== 'function' || wrapper === original) {
+        return;
+      }
+
+      nativeSources.set(wrapper, original);
+    } catch {
+
+    }
+  }
 
   const guardedToString = function toString() {
+    try {
+      let current = this;
+
+      for (let depth = 0; depth < 8; depth += 1) {
+        const original = nativeSources.get(current);
+
+        if (!original || original === current) {
+          break;
+        }
+
+        current = original;
+      }
+
+      if (current !== this) {
+        return nativeToString.call(current);
+      }
+    } catch {
+
+    }
+
     try {
       const names = nativeOwnNames(this);
 
@@ -25,6 +58,15 @@
   };
 
   Object.defineProperty(guardedToString, '__riseNativeGuard', { value: true });
+
+  try {
+    Object.defineProperty(window, '__riseNativeSource', {
+      configurable: true,
+      value: registerNativeSource
+    });
+  } catch {
+
+  }
 
   try {
     Function.prototype.toString = guardedToString;
@@ -90,6 +132,8 @@
       }
     });
 
+    registerNativeSource(stable, base);
+
     try {
       Object.defineProperty(xz, 'onFired', {
         configurable: true,
@@ -109,6 +153,30 @@
     }
   }
 
+  function installed() {
+    try {
+      return Boolean(window.XZ && window.XZ.__riseOnFiredGuard);
+    } catch {
+      return false;
+    }
+  }
+
+  try {
+    Object.defineProperty(window, '__riseEnsureOnFiredGuard', {
+      configurable: true,
+      value: installOnFiredGuard
+    });
+  } catch {
+
+  }
+
   installOnFiredGuard();
-  setInterval(installOnFiredGuard, 50);
+
+  const guardTimer = setInterval(() => {
+    installOnFiredGuard();
+
+    if (installed()) {
+      clearInterval(guardTimer);
+    }
+  }, 5);
 })();

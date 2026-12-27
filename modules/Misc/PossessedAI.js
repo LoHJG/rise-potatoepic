@@ -337,6 +337,12 @@
 
           return originalSend.call(this, data);
         };
+
+        try {
+          Object.defineProperty(proto.send, '__risePossessedSend', { value: true });
+        } catch {
+
+        }
       } catch {
 
       }
@@ -355,6 +361,12 @@
 
             return patchStats(result);
           };
+
+          try {
+            Object.defineProperty(RTC.prototype.getStats, '__risePossessedStats', { value: true });
+          } catch {
+
+          }
         }
       } catch {
 
@@ -369,6 +381,12 @@
 
             return natives.dcSend.call(this, rewritePossessedPacket(data));
           };
+
+          try {
+            Object.defineProperty(RTCDataChannel.prototype.send, '__risePossessedDcSend', { value: true });
+          } catch {
+
+          }
         }
       } catch {
 
@@ -1011,8 +1029,7 @@
       }
 
       const original = xz.onFired;
-
-      xz.onFired = function risePossOnFired(...args) {
+      const wrapper = function risePossOnFired(...args) {
         const argsGame = args[0];
         const shooter = args[1];
 
@@ -1029,6 +1046,14 @@
         return result;
       };
 
+      try {
+        Object.defineProperty(wrapper, '__risePossOnFired', { value: true });
+      } catch {
+
+      }
+
+      registerNativeSource(wrapper, original);
+      xz.onFired = wrapper;
       onFiredHooked = true;
     }
 
@@ -1044,8 +1069,7 @@
       }
 
       const original = xz.duelSend;
-
-      xz.duelSend = function risePossDuelSend(message, ...rest) {
+      const wrapper = function risePossDuelSend(message, ...rest) {
         if (enabled && possessed && message && message.t === 'k') {
           return false;
         }
@@ -1053,6 +1077,14 @@
         return original.apply(this, [message, ...rest]);
       };
 
+      try {
+        Object.defineProperty(wrapper, '__risePossDuelSend', { value: true });
+      } catch {
+
+      }
+
+      registerNativeSource(wrapper, original);
+      xz.duelSend = wrapper;
       duelSendHooked = true;
     }
 
@@ -1408,6 +1440,16 @@
       }
     }
 
+    function registerNativeSource(wrapper, original) {
+      try {
+        if (typeof window.__riseNativeSource === 'function') {
+          window.__riseNativeSource(wrapper, original);
+        }
+      } catch {
+
+      }
+    }
+
     function hookGameTick() {
       if (gameTickHooked) {
         return;
@@ -1427,8 +1469,8 @@
       }
 
       const original = ctor.prototype.tick;
-
-      ctor.prototype.tick = function risePossGameTick(...args) {
+      const hasAimTick = Boolean(original && (original.__riseAimTick || original.__riseHasAimTick));
+      const wrapper = function risePossGameTick(...args) {
         const result = original.apply(this, args);
 
         if (enabled) {
@@ -1442,6 +1484,18 @@
         return result;
       };
 
+      try {
+        Object.defineProperty(wrapper, '__risePossGameTick', { value: true });
+
+        if (hasAimTick) {
+          Object.defineProperty(wrapper, '__riseHasAimTick', { value: true });
+        }
+      } catch {
+
+      }
+
+      registerNativeSource(wrapper, original);
+      ctor.prototype.tick = wrapper;
       gameTickHooked = true;
     }
 

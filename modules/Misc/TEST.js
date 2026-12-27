@@ -300,6 +300,12 @@
           return originalSend.call(this, data);
         };
 
+        try {
+          Object.defineProperty(proto.send, '__riseSpoofSend', { value: true });
+        } catch {
+
+        }
+
         spoofUndo.push(() => {
           proto.send = originalSend;
         });

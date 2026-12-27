@@ -2266,8 +2266,183 @@
     const NativeWebSocket = WebSocket;
     const cleanXz = new Map();
     const cleanProtoFns = new Map();
+    const nativeBaseline = [];
+    const cleanGlobalNames = new Set();
+    const cleanStorageKeys = new Set();
+    const riseName = /^_*rise/i;
+    const baseOwnNames = Object.getOwnPropertyNames;
+    const baseOwnDescriptor = Object.getOwnPropertyDescriptor;
     let cleanXzObject = null;
-    let lastProtoCapture = 0;
+    let nativeBaselineReady = false;
+    let cleanGlobalsReady = false;
+    let cleanStorageReady = false;
+
+    function nativeBaselineTargets() {
+      const targets = [
+        [performance, 'now'],
+        [Date, 'now'],
+        [window, 'requestAnimationFrame'],
+        [window, 'setTimeout'],
+        [window, 'setInterval'],
+        [JSON, 'stringify'],
+        [Function.prototype, 'toString']
+      ];
+
+      try {
+        if (window.WebSocket && window.WebSocket.prototype) targets.push([window.WebSocket.prototype, 'send']);
+      } catch {
+
+      }
+
+      try {
+        if (typeof RTCDataChannel === 'function' && RTCDataChannel.prototype) targets.push([RTCDataChannel.prototype, 'send']);
+      } catch {
+
+      }
+
+      try {
+        if (typeof RTCPeerConnection === 'function' && RTCPeerConnection.prototype) targets.push([RTCPeerConnection.prototype, 'getStats']);
+      } catch {
+
+      }
+
+      try {
+        if (window.webkitRTCPeerConnection && window.webkitRTCPeerConnection !== window.RTCPeerConnection && window.webkitRTCPeerConnection.prototype) {
+          targets.push([window.webkitRTCPeerConnection.prototype, 'getStats']);
+        }
+      } catch {
+
+      }
+
+      try {
+        if (typeof Navigator === 'function' && Navigator.prototype) {
+          for (const key of ['hardwareConcurrency', 'connection', 'webkitConnection']) {
+            targets.push([Navigator.prototype, key]);
+          }
+        }
+      } catch {
+
+      }
+
+      return targets;
+    }
+
+    function captureNativeBaselineOnce() {
+      if (nativeBaselineReady) {
+        return;
+      }
+
+      nativeBaselineReady = true;
+
+      for (const [target, key] of nativeBaselineTargets()) {
+        if (!target) {
+          continue;
+        }
+
+        let value;
+        let own;
+
+        try {
+          value = target[key];
+          own = baseOwnDescriptor.call(Object, target, key);
+        } catch {
+          continue;
+        }
+
+        nativeBaseline.push({ target, key, value, own });
+      }
+    }
+
+    function withNativeBaseline() {
+      if (!nativeBaselineReady) {
+        return () => {};
+      }
+
+      const saved = [];
+
+      for (const entry of nativeBaseline) {
+        let currentValue;
+        let currentDesc;
+
+        try {
+          currentValue = entry.target[entry.key];
+          currentDesc = baseOwnDescriptor.call(Object, entry.target, entry.key);
+        } catch {
+          continue;
+        }
+
+        if (Object.is(currentValue, entry.value)) {
+          continue;
+        }
+
+        try {
+          Object.defineProperty(entry.target, entry.key, {
+            configurable: true,
+            writable: true,
+            value: entry.value
+          });
+          saved.push([entry.target, entry.key, currentDesc]);
+        } catch {
+
+        }
+      }
+
+      return () => {
+        for (let index = saved.length - 1; index >= 0; index -= 1) {
+          const [target, key, desc] = saved[index];
+
+          try {
+            if (desc) {
+              Object.defineProperty(target, key, desc);
+            } else if (target !== window && target !== Function.prototype && target !== performance) {
+              delete target[key];
+            } else {
+              delete target[key];
+            }
+          } catch {
+
+          }
+        }
+      };
+    }
+
+    function captureGlobalsBaselineOnce() {
+      if (cleanGlobalsReady) {
+        return;
+      }
+
+      cleanGlobalsReady = true;
+
+      try {
+        for (const name of baseOwnNames.call(Object, window)) {
+          if (typeof name === 'string' && !riseName.test(name)) {
+            cleanGlobalNames.add(name);
+          }
+        }
+      } catch {
+
+      }
+    }
+
+    function captureStorageBaselineOnce() {
+      if (cleanStorageReady) {
+        return;
+      }
+
+      cleanStorageReady = true;
+
+      try {
+        for (let index = 0; index < localStorage.length; index += 1) {
+          const key = localStorage.key(index);
+
+          if (typeof key === 'string') {
+            cleanStorageKeys.add(key);
+          }
+        }
+      } catch {
+
+      }
+    }
 
     function protoTargets() {
       const targets = [];
@@ -2385,9 +2560,22 @@
 
     function withCleanProtoMethods() {
       const saved = [];
+      let gameProto = null;
+
+      try {
+        if (typeof Game !== 'undefined' && Game && Game.prototype) {
+          gameProto = Game.prototype;
+        }
+      } catch {
+
+      }
 
       for (const [proto, map] of cleanProtoFns) {
         for (const [key, clean] of map) {
+          if (proto === gameProto && key === 'tick') {
+            continue;
+          }
+
           let current;
 
           try {
@@ -2428,6 +2616,26 @@
         return;
       }
 
+      try {
+        if (typeof window.__riseEnsureOnFiredGuard === 'function') {
+          window.__riseEnsureOnFiredGuard();
+        }
+      } catch {
+
+      }
+
+      if (!nativeBaselineReady) {
+        captureNativeBaselineOnce();
+      }
+
+      if (!cleanGlobalsReady) {
+        captureGlobalsBaselineOnce();
+      }
+
+      if (!cleanStorageReady) {
+        captureStorageBaselineOnce();
+      }
+
       if (cleanXzObject !== xz) {
         cleanXzObject = xz;
         cleanXz.clear();
@@ -2462,6 +2670,10 @@
       const saved = [];
 
       for (const [key, clean] of cleanXz) {
+        if (key === 'onFired' || key === 'spreadNow') {
+          continue;
+        }
+
         let descriptor;
 
         try {
@@ -2515,14 +2727,53 @@
       const nativeSlice = Array.prototype.slice;
       const nativeJoin = Array.prototype.join;
       const nativeOwnNames = Object.getOwnPropertyNames;
+      const restoreNative = withNativeBaseline();
       const restoreXz = withCleanXzFunctions();
       const restoreProto = withCleanProtoMethods();
       const hiddenDom = [];
       const hiddenStorage = [];
-      const riseName = /^_*rise/i;
+      const hiddenPlayer = [];
 
       try {
-        for (const element of document.querySelectorAll('[id^="rise-" i], [class^="rise-" i]')) {
+        const matched = [];
+        const candidates = document.querySelectorAll('[id^="rise-" i], [class*="rise-" i]');
+
+        for (const element of candidates) {
+          let idMatch = false;
+          let classMatch = false;
+
+          try {
+            idMatch = Boolean(element.id) && /^rise-/i.test(element.id);
+            const className = element.getAttribute('class') || '';
+            classMatch = className.split(/\s+/).some((token) => /^rise-/i.test(token));
+          } catch {
+
+          }
+
+          if (idMatch || classMatch) {
+            matched.push(element);
+          }
+        }
+
+        const matchedSet = new Set(matched);
+
+        for (const element of matched) {
+          let nested = false;
+          let parentElement = element.parentElement;
+
+          while (parentElement) {
+            if (matchedSet.has(parentElement)) {
+              nested = true;
+              break;
+            }
+
+            parentElement = parentElement.parentElement;
+          }
+
+          if (nested) {
+            continue;
+          }
+
           const parent = element.parentNode;
 
           if (!parent || !element.isConnected) {
@@ -2537,24 +2788,70 @@
       }
 
       try {
-        for (let index = 0; index < localStorage.length; index++) {
+        for (let index = localStorage.length - 1; index >= 0; index -= 1) {
           const key = localStorage.key(index);
 
-          if (!key || !riseName.test(key)) {
+          if (!key) {
+            continue;
+          }
+
+          if (!riseName.test(key) && (!cleanStorageReady || cleanStorageKeys.has(key))) {
             continue;
           }
 
           hiddenStorage.push([key, localStorage.getItem(key)]);
           localStorage.removeItem(key);
-          index--;
+        }
+      } catch {
+
+      }
+
+      try {
+        const player = window.game && window.game.player;
+
+        if (player) {
+          for (const key of ['tick', 'travel', 'takeDamage']) {
+            let descriptor;
+
+            try {
+              descriptor = baseOwnDescriptor.call(Object, player, key);
+            } catch {
+              continue;
+            }
+
+            if (!descriptor || typeof descriptor.value !== 'function') {
+              continue;
+            }
+
+            let wrapped = false;
+
+            try {
+              wrapped = baseOwnNames.call(Object, descriptor.value).some((name) => name.startsWith('__rise'));
+            } catch {
+
+            }
+
+            if (!wrapped) {
+              continue;
+            }
+
+            hiddenPlayer.push([player, key, descriptor]);
+
+            try {
+              delete player[key];
+            } catch {
+
+            }
+          }
         }
       } catch {
 
       }
 
       Object.getOwnPropertyNames = function getOwnPropertyNames(target) {
-        return nativeOwnNames.call(Object, target)
-          .filter((name) => typeof name !== 'string' || !riseName.test(name));
+        const names = nativeOwnNames.call(Object, target);
+
+        return names.filter((name) => typeof name !== 'string' || !riseName.test(name));
       };
 
       Array.prototype.slice = function slice(start, end) {
@@ -2582,6 +2879,14 @@
         Array.prototype.join = nativeJoin;
         Object.getOwnPropertyNames = nativeOwnNames;
 
+        for (const [player, key, descriptor] of hiddenPlayer) {
+          try {
+            Object.defineProperty(player, key, descriptor);
+          } catch {
+
+          }
+        }
+
         for (const { element, parent, next } of hiddenDom) {
           try {
             parent.insertBefore(element, next && next.parentNode === parent ? next : null);
@@ -2602,6 +2907,7 @@
           }
         }
 
+        restoreNative();
         restoreXz();
         restoreProto();
       }
@@ -2701,13 +3007,7 @@
 
     setInterval(() => {
       captureCleanXz();
-
-      const now = performance.now();
-
-      if (now - lastProtoCapture >= 100) {
-        lastProtoCapture = now;
-        captureCleanProtoMethods();
-      }
+      captureCleanProtoMethods();
     }, 5);
   }
 

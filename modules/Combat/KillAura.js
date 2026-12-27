@@ -245,6 +245,16 @@
     let triggerHookInstalled = false;
     let renderHookInstalled = false;
 
+    function registerNativeSource(wrapper, original) {
+      try {
+        if (typeof window.__riseNativeSource === 'function') {
+          window.__riseNativeSource(wrapper, original);
+        }
+      } catch {
+
+      }
+    }
+
     function playerOrigin(player) {
       try {
         const actual = window.game?.player;
@@ -769,7 +779,7 @@
       const game = window.game;
       const proto = game && Object.getPrototypeOf(game);
 
-      if (!proto || typeof proto.tick !== 'function' || proto.tick === aimTickWrapper) {
+      if (!proto || typeof proto.tick !== 'function' || proto.tick === aimTickWrapper || proto.tick.__riseHasAimTick) {
         return;
       }
 
@@ -787,6 +797,8 @@
 
       try {
         Object.defineProperty(aimTickWrapper, '__riseAimTick', { value: true });
+        Object.defineProperty(aimTickWrapper, '__riseHasAimTick', { value: true });
+        registerNativeSource(aimTickWrapper, original);
         proto.tick = aimTickWrapper;
       } catch {
 
@@ -949,6 +961,7 @@
         };
 
         Object.defineProperty(wrappedTrace, '__riseAuraTrace', { value: true });
+        registerNativeSource(wrappedTrace, originalTrace);
         xz.trace = wrappedTrace;
       }
 
@@ -965,6 +978,7 @@
         };
 
         Object.defineProperty(wrappedTracer, '__riseAuraTracer', { value: true });
+        registerNativeSource(wrappedTracer, originalTracer);
         xz.tracer = wrappedTracer;
       }
 
@@ -987,6 +1001,7 @@
         };
 
         Object.defineProperty(wrappedFireSoundOf, '__riseAuraFireSound', { value: true });
+        registerNativeSource(wrappedFireSoundOf, originalFireSoundOf);
         xz.fireSoundOf = wrappedFireSoundOf;
       }
 
@@ -1016,6 +1031,7 @@
         };
 
         Object.defineProperty(wrappedSpread, '__riseAuraSpread', { value: true });
+        registerNativeSource(wrappedSpread, originalSpread);
         xz.spreadNow = wrappedSpread;
       }
 
@@ -1138,6 +1154,7 @@
       };
 
       Object.defineProperty(wrappedFired, '__riseAuraFired', { value: true });
+      registerNativeSource(wrappedFired, originalFired);
       xz.onFired = wrappedFired;
     }
 
@@ -1726,9 +1743,10 @@
     window.requestAnimationFrame(espLoop);
 
     setInterval(() => {
+      installFireHooks(window.XZ);
       installLookHook();
       exposeAimWrite();
       installAimTick();
-    }, 500);
+    }, 200);
   }
 })();

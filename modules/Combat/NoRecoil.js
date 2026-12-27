@@ -261,6 +261,15 @@
       };
 
       Object.defineProperty(wrapped, marker, { value: true });
+
+      try {
+        if (typeof window.__riseNativeSource === 'function') {
+          window.__riseNativeSource(wrapped, original);
+        }
+      } catch {
+
+      }
+
       object[name] = wrapped;
     }
 
